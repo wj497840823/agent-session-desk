@@ -1,8 +1,8 @@
 # Claude Session Desk
 
-Windows 上的 Claude Code 会话工作台。[GitHub 仓库](https://github.com/wj497840823/claude-session-desk) · [下载 Releases](https://github.com/wj497840823/claude-session-desk/releases)。应用显示名称为 **Claude Session Desk**，中文界面副标题为“会话工作台”。
+Windows / macOS 上的 Claude Code 会话工作台。[GitHub 仓库](https://github.com/wj497840823/claude-session-desk) · [下载 Releases](https://github.com/wj497840823/claude-session-desk/releases)。应用显示名称为 **Claude Session Desk**，中文界面副标题为“会话工作台”。
 
-一个 Windows 桌面应用，用来浏览、搜索和管理本机 Claude Code 的历史会话，并可以直接在应用内与 Claude 对话，或一键在新终端中 `claude --resume` 回到原会话。
+一个桌面应用，用来浏览、搜索和管理本机 Claude Code 的历史会话，并可以直接在应用内与 Claude 对话，或一键在新终端中 `claude --resume` 回到原会话。
 
 这是独立开发的非官方工具。运行真实对话需要自行安装并登录 Claude Code CLI，项目不包含该 CLI 或任何登录凭据。
 
@@ -12,16 +12,27 @@ Windows 上的 Claude Code 会话工作台。[GitHub 仓库](https://github.com/
 
 ## 直接使用
 
-当前版本为 **1.3.0**，新增权限审批闭环、任务失败重试、文件/Git 触发器、暂停补跑与用量看板。
-
-发布的 EXE 请从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载。本地构建输出为：
+当前版本为 **1.4.5**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS（Apple Silicon）构建输出为：
 
 ```
-便携版：dist/ClaudeSessionDesk-1.3.0-portable.exe
-安装包：dist/ClaudeSessionDesk-1.3.0-setup.exe
+Windows 便携版：dist/ClaudeSessionDesk-<version>-portable.exe
+Windows 安装包：dist/ClaudeSessionDesk-<version>-setup.exe
+macOS 安装包：dist/ClaudeSessionDesk-<version>-mac-arm64.dmg
 ```
 
 安装包按当前用户安装，可选择安装目录，并创建开始菜单和桌面快捷方式。便携版双击即可运行，无需安装。首次运行 Windows 可能提示 SmartScreen（未签名应用），选择「更多信息 → 仍要运行」即可。
+
+## macOS 支持
+
+- CLI 发现：除 `~/.local/bin`、`~/.claude/local` 外，自动探测 Homebrew（`/opt/homebrew/bin`、`/usr/local/bin`）、npm-global、Volta、Bun 等常见安装位置；从 Dock/Finder 启动时不会读取 `~/.zshrc` 的 PATH，找不到 CLI 时建议设置 `CLAUDE_CLI_PATH` 环境变量。
+- 「在终端恢复」使用 AppleScript 唤起系统 Terminal。
+- 进程清理使用 POSIX 进程组信号。
+- 打包：`npm run package:mac` 构建 arm64 DMG，默认 ad-hoc 签名（无开发者证书），首次打开若被 Gatekeeper 拦截，执行 `xattr -dr com.apple.quarantine "/Applications/Claude Session Desk.app"`。
+
+## 1.4.5：全局背景图与拖拽排序
+
+- 设置 → 外观新增全局背景图：选择本地图片（PNG/JPG/WebP/GIF/AVIF，≤8MB），图片拷贝到应用数据目录持久化；可调节虚化（0–24px）、遮罩强度（0–90%，浅色主题白色/深色主题黑色）与终端不透明度（50–100%）；清除背景即恢复原样。
+- 顶部对话标签与左侧栏「运行中」列表支持按住拖拽排序，两处共享同一顺序，重启后保留。
 
 ## 1.3.0：审批闭环、任务重试与自动化
 
@@ -322,7 +333,7 @@ Claude Code 默认只保留 **30 天**的会话 transcript（`cleanupPeriodDays`
 
 ## 开发
 
-环境：Node 24+、Windows。
+环境：Node 24+；Windows 或 macOS（Apple Silicon）。
 
 ```powershell
 npm ci

@@ -51,6 +51,16 @@ const DARK_THEME: ITheme = {
   selectionBackground: '#2f4a7a'
 }
 
+/** 按终端不透明度给主题背景加 alpha，透出全局背景图。 */
+function applyTerminalOpacity(theme: ITheme, opacity: number): ITheme {
+  const percent = Math.min(100, Math.max(50, Math.round(opacity)))
+  if (percent >= 100) return theme
+  const alpha = Math.round((percent / 100) * 255)
+    .toString(16)
+    .padStart(2, '0')
+  return { ...theme, background: `${theme.background}${alpha}` }
+}
+
 const MODE_LABELS: Record<TerminalPermissionMode, string> = {
   follow: '跟随 Claude 设置',
   manual: 'manual',
@@ -81,6 +91,9 @@ function TerminalTab({
   )
   const themeSetting = useStore(
     (state) => state.snapshot?.settings.theme ?? 'system'
+  )
+  const terminalOpacity = useStore(
+    (state) => state.snapshot?.settings.terminalOpacity ?? 100
   )
   const activity = useStore((state) =>
     session.sessionId ? state.terminalActivity[session.sessionId] : undefined
@@ -140,6 +153,8 @@ function TerminalTab({
   activeRef.current = active
   const themeSettingRef = useRef(themeSetting)
   themeSettingRef.current = themeSetting
+  const terminalOpacityRef = useRef(terminalOpacity)
+  terminalOpacityRef.current = terminalOpacity
 
   const [starting, setStarting] = useState(false)
   const [running, setRunning] = useState(false)
@@ -233,8 +248,9 @@ function TerminalTab({
       fontFamily: 'Consolas, "Cascadia Mono", monospace',
       lineHeight: 1.2,
       scrollback: 10000,
+      allowTransparency: true,
       linkHandler: { allowNonHttpProtocols: true, activate: activateFile, hover: (_event, text) => hoverFile(text), leave: () => hoverFile(null) },
-      theme: initialDark ? DARK_THEME : LIGHT_THEME
+      theme: applyTerminalOpacity(initialDark ? DARK_THEME : LIGHT_THEME, terminalOpacityRef.current)
     })
     termRef.current = term
     const fit = new FitAddon()
@@ -381,10 +397,12 @@ function TerminalTab({
     const darkQuery = window.matchMedia('(prefers-color-scheme: dark)')
     const onThemeChange = (): void => {
       const forced = themeSettingRef.current
-      term.options.theme =
+      term.options.theme = applyTerminalOpacity(
         forced === 'dark' || (forced === 'system' && darkQuery.matches)
           ? DARK_THEME
-          : LIGHT_THEME
+          : LIGHT_THEME,
+        terminalOpacityRef.current
+      )
     }
     darkQuery.addEventListener('change', onThemeChange)
 
@@ -652,14 +670,16 @@ function TerminalTab({
     const term = termRef.current
     if (!term) return
     term.options.fontSize = fontSize
-    term.options.theme =
+    term.options.theme = applyTerminalOpacity(
       themeSetting === 'dark' ||
       (themeSetting === 'system' &&
         window.matchMedia('(prefers-color-scheme: dark)').matches)
         ? DARK_THEME
-        : LIGHT_THEME
+        : LIGHT_THEME,
+      terminalOpacity
+    )
     resizeRef.current()
-  }, [fontSize, themeSetting])
+  }, [fontSize, themeSetting, terminalOpacity])
 
   useEffect(() => {
     if (!sessionKey) {

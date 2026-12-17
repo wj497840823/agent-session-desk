@@ -662,6 +662,40 @@
   color: var(--text);
   font-size: 12.5px;
 }
+.settings-background-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.settings-background-row button {
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.settings-background-row button:hover {
+  border-color: var(--accent);
+}
+.settings-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+.settings-slider {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.settings-slider input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
 .settings-path {
   padding: 7px 9px;
   background: var(--panel-2);
@@ -3134,4 +3168,23 @@
 .local-api-info input {
   font-family: Consolas, monospace;
   font-size: 11.5px;
+}
+
+/* 拖拽排序视觉反馈 */
+.terminal-tab.dragging,
+.rail-item.dragging {
+  opacity: 0.45;
+}
+.terminal-tab.drag-over,
+.rail-item.drag-over {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+}
+.terminal-tab,
+.rail-running-tab {
+  cursor: grab;
+}
+.terminal-tab:active,
+.rail-running-tab:active {
+  cursor: grabbing;
 }

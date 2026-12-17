@@ -15,6 +15,7 @@ import type { AppSettings, AttentionSummary, TerminalActivityEvent } from '@shar
 import { IPC } from '@shared/ipc'
 import { ConfigStore } from './config'
 import { registerIpc } from './ipc'
+import { BackgroundService, registerBackgroundIpc } from './background'
 import { AppServices } from './services'
 import { TerminalService } from './terminal'
 import { HookRelayService } from './hookRelay'
@@ -454,6 +455,9 @@ if (!gotSingleInstanceLock) {
         sessionRefreshInterest = interest
         if (interest) refreshData()
       }
+    )
+    registerBackgroundIpc(
+      new BackgroundService(app.getPath('userData'), config)
     )
     void hookRelay.start().then((started) => {
       if (started) terminal.setHookRelay(hookRelay)

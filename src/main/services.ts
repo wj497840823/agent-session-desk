@@ -293,7 +293,7 @@ export class AppServices {
     try {
       const command = tryBuildCommand(summary.projectPath, summary.id, executable)
       if (!command) return { ok: false, message: '无法构造恢复命令' }
-      const { file, args } = buildResumeSpawnArgs(summary.id, executable)
+      const { file, args } = buildResumeSpawnArgs(summary.id, executable, summary.projectPath)
       const child = spawn(file, args, {
         cwd: summary.projectPath,
         detached: true,

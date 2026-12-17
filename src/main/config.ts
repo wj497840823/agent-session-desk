@@ -41,6 +41,17 @@ const PERMISSION_MODES: TerminalPermissionMode[] = [
 ]
 const SESSION_CLICK_ACTIONS: SessionClickAction[] = ['continue', 'record']
 
+function clampNumber(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: number
+): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.min(max, Math.max(min, Math.round(value)))
+    : fallback
+}
+
 async function readJson<T>(filePath: string, fallback: T): Promise<T> {
   try {
     const raw = await readFile(filePath, 'utf8')
@@ -115,6 +126,14 @@ function normalizeSettings(raw: Partial<AppSettings> | undefined): AppSettings {
       typeof settings.localApiEnabled === 'boolean'
         ? settings.localApiEnabled
         : DEFAULT_APP_SETTINGS.localApiEnabled,
+    backgroundImage:
+      typeof settings.backgroundImage === 'string' &&
+      /^background-[\w.-]+\.(png|jpe?g|webp|gif|avif)$/i.test(settings.backgroundImage)
+        ? settings.backgroundImage
+        : DEFAULT_APP_SETTINGS.backgroundImage,
+    backgroundBlur: clampNumber(settings.backgroundBlur, 0, 24, DEFAULT_APP_SETTINGS.backgroundBlur),
+    backgroundDim: clampNumber(settings.backgroundDim, 0, 90, DEFAULT_APP_SETTINGS.backgroundDim),
+    terminalOpacity: clampNumber(settings.terminalOpacity, 50, 100, DEFAULT_APP_SETTINGS.terminalOpacity),
     claudeEnv: normalizeClaudeEnv(settings.claudeEnv)
   }
 }
