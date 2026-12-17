@@ -81,6 +81,14 @@ export interface AppSettings {
   terminalFontSize: number
   sessionClickAction: SessionClickAction
   localApiEnabled: boolean
+  /** 全局背景图（userData 下持久化的文件名，空字符串表示关闭）。 */
+  backgroundImage: string
+  /** 背景图模糊半径 px，0-24。 */
+  backgroundBlur: number
+  /** 背景图遮罩强度 %，0-90，让前景面板保持可读。 */
+  backgroundDim: number
+  /** 终端背景不透明度 %，50-100，低于 100 时透出全局背景。 */
+  terminalOpacity: number
   /** Extra environment variables for newly launched Claude terminals and tasks. */
   claudeEnv: Record<string, string>
 }
@@ -96,6 +104,10 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   terminalFontSize: 13,
   sessionClickAction: 'continue',
   localApiEnabled: false,
+  backgroundImage: '',
+  backgroundBlur: 0,
+  backgroundDim: 30,
+  terminalOpacity: 100,
   claudeEnv: {}
 }
 
@@ -673,6 +685,9 @@ export interface ClaudeViewApi {
   unstageAllGit(projectKey: string): Promise<ActionResult>
   commitGit(projectKey: string, message: string, skipHooks: boolean): Promise<GitCommitResult>
   updateSettings(patch: Partial<AppSettings>): Promise<AppSettings>
+  pickBackground(): Promise<{ file: string; dataUrl: string } | null>
+  readBackground(): Promise<string | null>
+  clearBackground(): Promise<void>
   setSessionRefreshInterest(interest: boolean): Promise<void>
   onDataChanged(callback: () => void): () => void
 }

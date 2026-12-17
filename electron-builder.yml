@@ -5,6 +5,7 @@ directories:
   output: dist
   buildResources: build
 asar: true
+afterPack: scripts/afterPack.cjs
 files:
   - out/**
   - package.json
@@ -12,6 +13,7 @@ files:
   - THIRD_PARTY_NOTICES.md
   - "!node_modules/**"
   - node_modules/node-pty/**
+  - "!node_modules/node-pty/prebuilds/win32-arm64/**"
 asarUnpack:
   - node_modules/node-pty/**
 extraResources:
@@ -61,3 +63,21 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Claude Session Desk
   artifactName: ClaudeSessionDesk-${version}-setup.${ext}
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.icns
+  electronLanguages:
+    - zh-CN
+    - en-US
+  target:
+    - target: dmg
+      arch:
+        - arm64
+    - target: zip
+      arch:
+        - arm64
+  # 无开发者证书：跳过正式签名，afterPack 里做 ad-hoc 签名保证 M1 可运行
+  identity: null
+  artifactName: ClaudeSessionDesk-${version}-mac-${arch}.${ext}
+dmg:
+  sign: false

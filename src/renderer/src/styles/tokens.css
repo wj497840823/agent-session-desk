@@ -84,6 +84,62 @@
   box-sizing: border-box;
 }
 
+/* 全局背景图：负 z-index 垫在所有内容之下，body 变透明让背景露出来 */
+.app-background {
+  position: fixed;
+  inset: -32px; /* 外扩，避免 blur 时边缘露白 */
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  z-index: -2;
+  pointer-events: none;
+}
+
+.app-background-dim {
+  position: fixed;
+  inset: 0;
+  background: #000000;
+  z-index: -1;
+  pointer-events: none;
+}
+
+:root[data-theme='light'] .app-background-dim {
+  background: #ffffff;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme='dark']) .app-background-dim {
+    background: #ffffff;
+  }
+}
+
+/* 有背景图时：body 透明，面板改半透明让背景透出 */
+:root.has-background body {
+  background: transparent;
+}
+
+:root.has-background {
+  --bg: transparent;
+}
+
+:root.has-background[data-theme='light'],
+:root.has-background:not([data-theme='dark']) {
+  --panel: rgba(255, 255, 255, 0.72);
+  --panel-2: rgba(244, 244, 247, 0.6);
+}
+
+:root.has-background[data-theme='dark'] {
+  --panel: rgba(28, 28, 32, 0.72);
+  --panel-2: rgba(34, 34, 40, 0.6);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root.has-background:not([data-theme='light']) {
+    --panel: rgba(28, 28, 32, 0.72);
+    --panel-2: rgba(34, 34, 40, 0.6);
+  }
+}
+
 html,
 body,
 #root {
@@ -96,4 +152,5 @@ body {
   background: var(--bg);
   color: var(--text);
   font-size: 14px;
+  overflow: hidden;
 }

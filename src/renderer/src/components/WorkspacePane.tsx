@@ -55,6 +55,7 @@ export default function WorkspacePane(): React.JSX.Element {
   const terminalActivity = useStore((state) => state.terminalActivity)
   const attention = useStore((state) => state.attention)
   const setActiveTerminal = useStore((state) => state.setActiveTerminal)
+  const reorderTerminals = useStore((state) => state.reorderTerminals)
   const closeRecordTab = useStore((state) => state.closeRecordTab)
   const openTerminalDialog = useStore((state) => state.openTerminalDialog)
   const showToast = useStore((state) => state.showToast)
@@ -64,6 +65,8 @@ export default function WorkspacePane(): React.JSX.Element {
   const [selectedTabs, setSelectedTabs] = useState<string[]>([])
   const [menu, setMenu] = useState<{ key: string; x: number; y: number } | null>(null)
   const [closing, setClosing] = useState(false)
+  const [dragKey, setDragKey] = useState<string | null>(null)
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null)
   const closingRef = useRef(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
@@ -206,12 +209,37 @@ export default function WorkspacePane(): React.JSX.Element {
             role="tab"
             tabIndex={0}
             aria-selected={tab.key === effectiveTab}
+            draggable={!selecting}
             className={`terminal-tab ${
               tab.key === effectiveTab ? 'active' : ''
             } ${selectedTabs.includes(tab.key) ? 'selected' : ''} ${
               activity ?? ''
-            } ${tab.sessionId && attention[tab.sessionId] ? 'pending' : ''}`}
-            title={`${label}\n${tab.projectName} · ${tab.cwd}\n${state.text}`}
+            } ${tab.sessionId && attention[tab.sessionId] ? 'pending' : ''} ${
+              dragKey === tab.key ? 'dragging' : ''
+            } ${dragOverKey === tab.key && dragKey !== tab.key ? 'drag-over' : ''}`}
+            title={`${label}\n${tab.projectName} · ${tab.cwd}\n${state.text}\n长按可拖拽排序`}
+            onDragStart={(event) => {
+              setDragKey(tab.key)
+              event.dataTransfer.effectAllowed = 'move'
+              event.dataTransfer.setData('text/plain', tab.key)
+            }}
+            onDragOver={(event) => {
+              if (!dragKey || dragKey === tab.key) return
+              event.preventDefault()
+              event.dataTransfer.dropEffect = 'move'
+              if (dragOverKey !== tab.key) setDragOverKey(tab.key)
+            }}
+            onDrop={(event) => {
+              event.preventDefault()
+              const from = dragKey ?? event.dataTransfer.getData('text/plain')
+              if (from && from !== tab.key) reorderTerminals(from, tab.key)
+              setDragKey(null)
+              setDragOverKey(null)
+            }}
+            onDragEnd={() => {
+              setDragKey(null)
+              setDragOverKey(null)
+            }}
             onClick={(event) => {
               if (selecting || event.ctrlKey || event.metaKey) {
                 setSelecting(true)

@@ -113,6 +113,9 @@ const api: ClaudeViewApi = {
   commitGit: (projectKey, message, skipHooks) =>
     ipcRenderer.invoke(IPC.gitCommit, projectKey, message, skipHooks),
   updateSettings: (patch) => ipcRenderer.invoke(IPC.settingsUpdate, patch),
+  pickBackground: () => ipcRenderer.invoke(IPC.backgroundPick),
+  readBackground: () => ipcRenderer.invoke(IPC.backgroundRead),
+  clearBackground: () => ipcRenderer.invoke(IPC.backgroundClear),
   setSessionRefreshInterest: (interest) =>
     ipcRenderer.invoke(IPC.sessionRefreshInterest, interest),
   readClaudeMd: (scope, projectKey, placement) =>

@@ -62,7 +62,10 @@ export default function ProjectRail(): React.JSX.Element {
   const clearAllAttention = useStore((state) => state.clearAllAttention)
   const activeTab = useStore((state) => state.activeTab)
   const setActiveTerminal = useStore((state) => state.setActiveTerminal)
+  const reorderTerminals = useStore((state) => state.reorderTerminals)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [railDragKey, setRailDragKey] = useState<string | null>(null)
+  const [railDragOverKey, setRailDragOverKey] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [deleteSessionsOpen, setDeleteSessionsOpen] = useState(false)
   const [pendingDelete, setPendingDelete] = useState<PendingDelete>(null)
@@ -320,9 +323,34 @@ export default function ProjectRail(): React.JSX.Element {
                   key={tab.key}
                   className={`rail-item rail-running-tab ${tab.key === activeTab ? 'active' : ''} ${
                     tab.sessionId && attention[tab.sessionId] ? 'pending' : ''
+                  } ${railDragKey === tab.key ? 'dragging' : ''} ${
+                    railDragOverKey === tab.key && railDragKey !== tab.key ? 'drag-over' : ''
                   }`}
+                  draggable
+                  title={`${tab.sessionTitle ?? tab.projectName} · ${tab.cwd}\n长按可拖拽排序`}
+                  onDragStart={(event) => {
+                    setRailDragKey(tab.key)
+                    event.dataTransfer.effectAllowed = 'move'
+                    event.dataTransfer.setData('text/plain', tab.key)
+                  }}
+                  onDragOver={(event) => {
+                    if (!railDragKey || railDragKey === tab.key) return
+                    event.preventDefault()
+                    event.dataTransfer.dropEffect = 'move'
+                    if (railDragOverKey !== tab.key) setRailDragOverKey(tab.key)
+                  }}
+                  onDrop={(event) => {
+                    event.preventDefault()
+                    const from = railDragKey ?? event.dataTransfer.getData('text/plain')
+                    if (from && from !== tab.key) reorderTerminals(from, tab.key)
+                    setRailDragKey(null)
+                    setRailDragOverKey(null)
+                  }}
+                  onDragEnd={() => {
+                    setRailDragKey(null)
+                    setRailDragOverKey(null)
+                  }}
                   onClick={() => setActiveTerminal(tab.key)}
-                  title={`${tab.sessionTitle ?? tab.projectName} · ${tab.cwd}`}
                 >
                   <span className={`terminal-tab-dot ${terminalStatus[tab.key] ?? 'stopped'} ${tab.sessionId ? terminalActivity[tab.sessionId] ?? '' : ''}`} />
                   <span className="rail-project-name">{tab.sessionTitle ?? tab.projectName}</span>

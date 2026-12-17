@@ -490,6 +490,86 @@ export default function SettingsDialog(): React.JSX.Element | null {
           </select>
         </label>
 
+        <div className="settings-field settings-field-block">
+          <span>全局背景图</span>
+          <div className="settings-background-row">
+            <button
+              type="button"
+              onClick={() => {
+                window.api.pickBackground()
+                  .then((result) => {
+                    if (!result) return
+                    update('backgroundImage', result.file)
+                    useStore.getState().setBackgroundUrl(result.dataUrl)
+                    void loadSnapshot(true)
+                  })
+                  .catch((error: unknown) => {
+                    showToast({
+                      kind: 'error',
+                      message: `设置背景图失败：${error instanceof Error ? error.message : String(error)}`
+                    })
+                  })
+              }}
+            >
+              选择图片…
+            </button>
+            {draft.backgroundImage && (
+              <button
+                type="button"
+                onClick={() => {
+                  update('backgroundImage', '')
+                  window.api.clearBackground()
+                    .then(() => loadSnapshot(true))
+                    .catch(() => undefined)
+                  useStore.getState().setBackgroundUrl(null)
+                }}
+              >
+                清除背景
+              </button>
+            )}
+          </div>
+          <small className="dialog-hint">
+            支持 PNG/JPG/WebP/GIF/AVIF，8MB 以内。保存设置后立即生效。
+          </small>
+          {draft.backgroundImage && (
+            <div className="settings-sliders">
+              <label className="settings-slider">
+                <span>虚化 {draft.backgroundBlur}px</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={24}
+                  step={1}
+                  value={draft.backgroundBlur}
+                  onChange={(event) => update('backgroundBlur', Number(event.target.value))}
+                />
+              </label>
+              <label className="settings-slider">
+                <span>遮罩 {draft.backgroundDim}%</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={90}
+                  step={5}
+                  value={draft.backgroundDim}
+                  onChange={(event) => update('backgroundDim', Number(event.target.value))}
+                />
+              </label>
+              <label className="settings-slider">
+                <span>终端不透明度 {draft.terminalOpacity}%</span>
+                <input
+                  type="range"
+                  min={50}
+                  max={100}
+                  step={5}
+                  value={draft.terminalOpacity}
+                  onChange={(event) => update('terminalOpacity', Number(event.target.value))}
+                />
+              </label>
+            </div>
+          )}
+        </div>
+
         <label className="settings-field">
           <span>点击活动会话时</span>
           <select

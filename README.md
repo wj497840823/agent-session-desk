@@ -12,20 +12,23 @@ Windows / macOS 上的 Claude Code 会话工作台。[GitHub 仓库](https://git
 
 ## 直接使用
 
-当前版本为 **1.3.0**，新增权限审批闭环、任务失败重试、文件/Git 触发器、暂停补跑与用量看板。
-
-发布的 EXE 请从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载。本地构建输出为：
+当前版本为 **1.5.1**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
 
 ```
-便携版：dist/ClaudeSessionDesk-1.3.0-portable.exe
-安装包：dist/ClaudeSessionDesk-1.3.0-setup.exe
-macOS：dist/ClaudeSessionDesk-1.3.0-mac-x64.dmg
-       dist/ClaudeSessionDesk-1.3.0-mac-arm64.dmg
+便携版：dist/ClaudeSessionDesk-<version>-portable.exe
+安装包：dist/ClaudeSessionDesk-<version>-setup.exe
+macOS：dist/ClaudeSessionDesk-<version>-mac-x64.dmg
+       dist/ClaudeSessionDesk-<version>-mac-arm64.dmg
 ```
 
 安装包按当前用户安装，可选择安装目录，并创建开始菜单和桌面快捷方式。便携版双击即可运行，无需安装。首次运行 Windows 可能提示 SmartScreen（未签名应用），选择「更多信息 → 仍要运行」即可。
 
-macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：在 Finder 中右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Claude Session Desk.app"` 后重新启动。
+macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：在 Finder 中右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Claude Session Desk.app"` 后重新启动。从 Dock/Finder 启动不会读取 `~/.zshrc` 的 PATH，找不到 Claude CLI 时建议设置 `CLAUDE_CLI_PATH` 环境变量。
+
+## 1.5.1：全局背景图与标签拖拽排序
+
+- 设置 → 外观新增全局背景图：选择本地图片（PNG/JPG/WebP/GIF/AVIF，≤8MB），图片拷贝到应用数据目录持久化；可调节虚化（0–24px）、遮罩强度（0–90%，浅色主题白色遮罩/深色主题黑色遮罩）与终端不透明度（50–100%）；清除背景即恢复原样。
+- 顶部对话标签与左侧栏「运行中」列表支持按住拖拽排序，两处共享同一顺序，重启后保留。
 
 ## 1.3.0：审批闭环、任务重试与自动化
 

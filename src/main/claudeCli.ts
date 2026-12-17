@@ -78,7 +78,9 @@ export function resolveClaudeLauncher(): ClaudeLauncher {
           ...names.map((name) => join('/opt/homebrew/bin', name)),
           ...names.map((name) => join('/usr/local/bin', name)),
           ...names.map((name) => join(home, '.bun', 'bin', name)),
-          ...names.map((name) => join(home, '.npm-global', 'bin', name))
+          ...names.map((name) => join(home, '.npm-global', 'bin', name)),
+          ...names.map((name) => join(home, '.volta', 'bin', name)),
+          ...names.map((name) => join('/opt/homebrew/opt/node/bin', name))
         ]
       : []),
     ...(isWindows && process.env.APPDATA
@@ -145,7 +147,8 @@ const WINDOWS_CLI_HINT =
 const MAC_CLI_HINT =
   '未找到 Claude Code CLI。请先安装 Claude Code（例如 npm install -g @anthropic-ai/claude-code），' +
   '并确认在终端执行 claude 能正常启动；' +
-  '如果安装在非标准位置，请设置环境变量 CLAUDE_CLI_PATH 指向 claude 可执行文件。'
+  '如果安装在非标准位置，请设置环境变量 CLAUDE_CLI_PATH 指向 claude 可执行文件。' +
+  '注意：从 Dock/Finder 启动的应用不会读取 ~/.zshrc 的 PATH，建议使用 CLAUDE_CLI_PATH。'
 
 export const CLAUDE_CLI_HINT =
   process.platform === 'darwin' ? MAC_CLI_HINT : WINDOWS_CLI_HINT

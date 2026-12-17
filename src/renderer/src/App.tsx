@@ -38,6 +38,17 @@ export default function App(): React.JSX.Element {
   const view = useStore((state) => state.view)
   const setView = useStore((state) => state.setView)
   const theme = useStore((state) => state.snapshot?.settings.theme ?? 'system')
+  const backgroundImage = useStore(
+    (state) => state.snapshot?.settings.backgroundImage ?? ''
+  )
+  const backgroundBlur = useStore(
+    (state) => state.snapshot?.settings.backgroundBlur ?? 0
+  )
+  const backgroundDim = useStore(
+    (state) => state.snapshot?.settings.backgroundDim ?? 30
+  )
+  const backgroundUrl = useStore((state) => state.backgroundUrl)
+  const setBackgroundUrl = useStore((state) => state.setBackgroundUrl)
   const loadHistory = useStore(
     (state) => state.snapshot?.settings.loadHistory ?? false
   )
@@ -85,6 +96,28 @@ export default function App(): React.JSX.Element {
       document.documentElement.dataset.theme = theme
     }
   }, [theme])
+
+  useEffect(() => {
+    let cancelled = false
+    if (!backgroundImage) {
+      setBackgroundUrl(null)
+      return undefined
+    }
+    void window.api.readBackground()
+      .then((url) => {
+        if (!cancelled) setBackgroundUrl(url)
+      })
+      .catch(() => {
+        if (!cancelled) setBackgroundUrl(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [backgroundImage, setBackgroundUrl])
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('has-background', Boolean(backgroundUrl))
+  }, [backgroundUrl])
 
   useEffect(() => {
     saveOpenTabs(terminals)
@@ -282,6 +315,21 @@ export default function App(): React.JSX.Element {
 
   return (
     <div className="app-shell">
+      {backgroundUrl && (
+        <div
+          className="app-background"
+          style={{
+            backgroundImage: `url(${backgroundUrl})`,
+            filter: backgroundBlur > 0 ? `blur(${backgroundBlur}px)` : undefined
+          }}
+        />
+      )}
+      {backgroundUrl && (
+        <div
+          className="app-background-dim"
+          style={{ opacity: backgroundDim / 100 }}
+        />
+      )}
       <TopBar />
       <div
         className="app-body"

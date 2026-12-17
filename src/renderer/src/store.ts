@@ -146,6 +146,7 @@ interface AppState {
   terminalActivity: Record<string, TerminalActivity>
   attention: Record<string, AttentionKind>
   inbox: InboxItem[]
+  backgroundUrl: string | null
   approvalPanelOpen: boolean
   terminalFocused: boolean
   leftRailCollapsed: boolean
@@ -187,6 +188,7 @@ interface AppState {
   openTerminalDialog: (request: TerminalDialogRequest) => void
   closeTerminalDialog: () => void
   startTerminal: (session: TerminalSession) => void
+  reorderTerminals: (fromKey: string, toKey: string) => void
   closeTerminal: (key: string) => void
   closeTerminals: (keys: string[]) => void
   setActiveTerminal: (key: string) => void
@@ -197,6 +199,7 @@ interface AppState {
   setAttention: (sessionId: string, kind: AttentionKind | null) => void
   clearAllAttention: () => void
   setInbox: (inbox: InboxItem[]) => void
+  setBackgroundUrl: (url: string | null) => void
   setApprovalPanelOpen: (open: boolean) => void
   setTerminalFocused: (focused: boolean) => void
   toggleLeftRail: () => void
@@ -289,6 +292,7 @@ export const useStore = create<AppState>()((set) => ({
   terminalActivity: {},
   attention: {},
   inbox: [],
+  backgroundUrl: null,
   approvalPanelOpen: false,
   terminalFocused: false,
   leftRailCollapsed: storedBool('csm.leftRailCollapsed', false),
@@ -429,6 +433,17 @@ export const useStore = create<AppState>()((set) => ({
       }
     }),
   closeTerminal: (key) => useStore.getState().closeTerminals([key]),
+  reorderTerminals: (fromKey, toKey) =>
+    set((state) => {
+      const from = state.terminals.findIndex((item) => item.key === fromKey)
+      const to = state.terminals.findIndex((item) => item.key === toKey)
+      if (from < 0 || to < 0 || from === to) return state
+      const terminals = [...state.terminals]
+      const [moved] = terminals.splice(from, 1)
+      const insertAt = terminals.findIndex((item) => item.key === toKey)
+      terminals.splice(from < to ? insertAt + 1 : insertAt, 0, moved)
+      return { terminals }
+    }),
   closeTerminals: (keys) =>
     set((state) => {
       const closing = new Set(keys)
@@ -494,6 +509,7 @@ export const useStore = create<AppState>()((set) => ({
     }),
   clearAllAttention: () => set({ attention: {} }),
   setInbox: (inbox) => set({ inbox }),
+  setBackgroundUrl: (backgroundUrl) => set({ backgroundUrl }),
   setApprovalPanelOpen: (approvalPanelOpen) => set({ approvalPanelOpen }),
   setTerminalFocused: (terminalFocused) => set({ terminalFocused }),
   toggleLeftRail: () =>

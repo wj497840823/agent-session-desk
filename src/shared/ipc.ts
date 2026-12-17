@@ -79,6 +79,9 @@ export const IPC = {
   gitUnstageAll: 'git:unstage-all',
   gitCommit: 'git:commit',
   settingsUpdate: 'settings:update',
+  backgroundPick: 'background:pick',
+  backgroundRead: 'background:read',
+  backgroundClear: 'background:clear',
   dataChanged: 'data:changed',
   sessionRefreshInterest: 'session:refresh-interest'
 } as const
