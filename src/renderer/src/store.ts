@@ -8,6 +8,7 @@ import type {
   SessionDetail,
   Snapshot,
   TerminalActivity,
+  TerminalEffort,
   TerminalPermissionMode
 } from '@shared/types'
 import type { View } from './lib/sessionView'
@@ -110,6 +111,7 @@ export interface TerminalSession {
   sessionTitle?: string
   kind: TerminalDialogRequest['kind']
   mode: TerminalPermissionMode
+  effort?: TerminalEffort
   dormant?: boolean
 }
 

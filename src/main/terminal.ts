@@ -86,6 +86,8 @@ export function terminalEnv(): Record<string, string> {
   delete env.CLAUDE_CODE_MESSAGING_TOKEN
   delete env.CLAUDE_CODE_ENTRYPOINT
   delete env.CLAUDE_CODE_EXECPATH
+  // Effort is chosen per terminal; never let a parent session pin it.
+  delete env.CLAUDE_CODE_EFFORT_LEVEL
   env.CLAUDE_CODE_FORCE_SESSION_PERSISTENCE = '1'
   // Claude's simulated cursor leaves the real cursor parked on the status
   // line. xterm anchors IME composition to that real cursor, so use Claude's

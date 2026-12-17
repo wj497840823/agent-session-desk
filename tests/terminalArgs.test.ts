@@ -19,6 +19,45 @@ describe('terminalArgs', () => {
     ).toEqual(['--resume', SID, '--permission-mode', 'manual'])
   })
 
+  it('passes the selected effort level for the session only', () => {
+    expect(
+      buildClaudeTerminalArgs({ newSessionId: SID, mode: 'follow', effort: 'max' })
+    ).toEqual(['--session-id', SID, '--effort', 'max'])
+    expect(
+      buildClaudeTerminalArgs({ sessionId: SID, mode: 'manual', effort: 'high' })
+    ).toEqual(['--resume', SID, '--permission-mode', 'manual', '--effort', 'high'])
+  })
+
+  it('rejects invalid effort levels and leaves the default path untouched', () => {
+    expect(
+      buildClaudeTerminalArgs({ sessionId: SID, mode: 'follow' })
+    ).toEqual(['--resume', SID])
+    expect(() =>
+      buildClaudeTerminalArgs({ sessionId: SID, mode: 'follow', effort: 'maxx' as never })
+    ).toThrow('effort')
+    expect(() =>
+      normalizeTerminalOptions({
+        cwd: 'E:/demo',
+        sessionId: SID,
+        mode: 'follow',
+        effort: 'maxx',
+        cols: 80,
+        rows: 24
+      })
+    ).toThrow('effort')
+  })
+
+  it('normalizes the selected effort level', () => {
+    expect(normalizeTerminalOptions({
+      cwd: 'E:/demo',
+      sessionId: SID,
+      mode: 'follow',
+      effort: 'max',
+      cols: 80,
+      rows: 24
+    })).toMatchObject({ effort: 'max' })
+  })
+
   it('accepts bypass permissions for unattended sessions', () => {
     expect(buildClaudeTerminalArgs({ sessionId: SID, mode: 'bypassPermissions' }))
       .toEqual(['--resume', SID, '--permission-mode', 'bypassPermissions'])

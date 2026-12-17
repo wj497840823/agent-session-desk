@@ -22,9 +22,6 @@ extraResources:
   - from: build/badges
     to: badges
 win:
-  files:
-    - "!node_modules/node-pty/prebuilds/darwin-*/**"
-    - "!node_modules/node-pty/prebuilds/win32-arm64/**"
   electronLanguages:
     - zh-CN
     - en-US
@@ -44,8 +41,6 @@ mac:
   category: public.app-category.developer-tools
   icon: build/icon.png
   artifactName: ClaudeSessionDesk-${version}-mac-${arch}.${ext}
-  files:
-    - "!node_modules/node-pty/prebuilds/win32-*/**"
   target:
     - target: dmg
       arch:

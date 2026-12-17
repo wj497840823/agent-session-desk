@@ -280,6 +280,8 @@ Claude Code 默认只保留 **30 天**的会话 transcript（`cleanupPeriodDays`
 
 终端会填满右侧工作区高度；Shift+Tab 可切换权限模式。关闭或结束运行中的对话前会确认；Claude 已写入磁盘的会话不会因关闭终端而丢失。
 
+新建对话时还可以选择 Effort：**默认** 使用模型默认级别，**max** 为当前会话追加 `--effort max`（不写入设置，也不跨会话持久化）。运行中可在 Claude 终端输入 `/effort` 切换；滑块里按 `s` 仅本会话生效，按 Enter 会保存为以后新会话的默认。
+
 应用会移除 Electron 默认菜单，避免 Ctrl+R / Ctrl+W 被应用拦截；终端聚焦时 Ctrl+K 也不会抢走焦点。Ctrl+Shift+C 复制选中文本，Ctrl+V 粘贴。
 
 为修复中文输入法候选窗落在终端右下角的问题，内嵌终端启动 Claude 时设置 `CLAUDE_CODE_NATIVE_CURSOR=1`，让真实终端光标跟随输入位置。Claude 默认的模拟光标会把真实光标留在状态栏右侧，仅升级 xterm 无法解决这个位置偏差。终端同时保留 `@xterm/xterm@6.1.0-beta.337` 的 IME 定位修复（#5759 / #5734），在开始组合输入前同步隐藏输入框。更新后需要重新打开应用内对话标签，让新的启动环境生效。
@@ -287,7 +289,7 @@ Claude Code 默认只保留 **30 天**的会话 transcript（`cleanupPeriodDays`
 ### 实现说明
 
 - 终端服务不再限制为 8 个独立 PTY；每个标签有独立的 xterm 实例和进程，切换标签不会终止其他对话。
-- 终端环境会移除父 Claude 会话的 `CLAUDE_CODE_CHILD_SESSION` 等标记，并设置 `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1`，确保嵌入的 CLI 正常保存 transcript。
+- 终端环境会移除父 Claude 会话的 `CLAUDE_CODE_CHILD_SESSION` 等标记，删除继承的 `CLAUDE_CODE_EFFORT_LEVEL`，并设置 `CLAUDE_CODE_FORCE_SESSION_PERSISTENCE=1`，确保嵌入的 CLI 正常保存 transcript，且 effort 由每个终端自己的启动参数决定。
 - 会尽量自动发现 Git Bash 并传给 Claude，避免 Windows 下 SessionStart hooks 找不到 bash。
 - 关闭终端时使用 `taskkill /T /F` 终止完整进程树，避免 node-pty 的 ConPTY 清理助手在 TUI 进程上崩溃。
 - 打包时使用 node-pty 的预编译 N-API 模块（`npmRebuild: false`），并把 `node-pty` 解包到 `app.asar.unpacked`。

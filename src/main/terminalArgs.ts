@@ -1,4 +1,5 @@
 import type {
+  TerminalEffort,
   TerminalPermissionMode,
   TerminalStartOptions
 } from '@shared/types'
@@ -14,6 +15,14 @@ export const TERMINAL_MODES: TerminalPermissionMode[] = [
   'bypassPermissions'
 ]
 
+export const TERMINAL_EFFORTS: TerminalEffort[] = [
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max'
+]
+
 export function isTerminalPermissionMode(
   value: unknown
 ): value is TerminalPermissionMode {
@@ -23,16 +32,26 @@ export function isTerminalPermissionMode(
   )
 }
 
+export function isTerminalEffort(value: unknown): value is TerminalEffort {
+  return (
+    typeof value === 'string' &&
+    (TERMINAL_EFFORTS as string[]).includes(value)
+  )
+}
+
 export interface TerminalArgInjection {
   settingsJson?: string
 }
 
 export function buildClaudeTerminalArgs(
-  options: Pick<TerminalStartOptions, 'sessionId' | 'newSessionId' | 'forkFromSessionId' | 'mode'>,
+  options: Pick<TerminalStartOptions, 'sessionId' | 'newSessionId' | 'forkFromSessionId' | 'mode' | 'effort'>,
   injection: TerminalArgInjection = {}
 ): string[] {
   if (!isTerminalPermissionMode(options.mode)) {
     throw new Error('非法权限模式')
+  }
+  if (options.effort !== undefined && !isTerminalEffort(options.effort)) {
+    throw new Error('非法 effort 级别')
   }
   if (options.sessionId && !SESSION_ID_RE.test(options.sessionId)) {
     throw new Error('非法会话 ID')
@@ -55,6 +74,7 @@ export function buildClaudeTerminalArgs(
   if (options.mode !== 'follow') {
     args.push('--permission-mode', options.mode)
   }
+  if (options.effort) args.push('--effort', options.effort)
   if (injection.settingsJson) args.push('--settings', injection.settingsJson)
   return args
 }
@@ -77,6 +97,9 @@ export function normalizeTerminalOptions(value: unknown): TerminalStartOptions {
   }
   if (!isTerminalPermissionMode(options.mode)) {
     throw new Error('非法权限模式')
+  }
+  if (options.effort !== undefined && !isTerminalEffort(options.effort)) {
+    throw new Error('非法 effort 级别')
   }
   if (
     options.sessionId !== undefined &&
@@ -109,6 +132,7 @@ export function normalizeTerminalOptions(value: unknown): TerminalStartOptions {
     ...(options.forkFromSessionId !== undefined ? { forkFromSessionId: options.forkFromSessionId as string } : {}),
     ...(options.title !== undefined ? { title: options.title } : {}),
     mode: options.mode,
+    ...(options.effort !== undefined ? { effort: options.effort as TerminalEffort } : {}),
     cols: options.cols as number,
     rows: options.rows as number
   }

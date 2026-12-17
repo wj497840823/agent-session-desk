@@ -521,6 +521,7 @@ function TerminalTab({
               : { newSessionId: session.sessionId }),
           title: session.sessionTitle ?? session.projectName,
           mode: session.mode,
+          ...(session.effort ? { effort: session.effort } : {}),
           cols,
           rows
         })

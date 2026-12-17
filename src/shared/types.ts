@@ -9,6 +9,7 @@ export type TerminalPermissionMode =
   | 'plan'
   | 'dontAsk'
   | 'bypassPermissions'
+export type TerminalEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type AppTheme = 'system' | 'light' | 'dark'
 export type SessionClickAction = 'continue' | 'record'
 
@@ -105,6 +106,7 @@ export interface TerminalStartOptions {
   forkFromSessionId?: string
   title?: string
   mode: TerminalPermissionMode
+  effort?: TerminalEffort
   cols: number
   rows: number
 }

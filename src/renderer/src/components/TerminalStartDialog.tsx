@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { TerminalPermissionMode } from '@shared/types'
+import type { TerminalEffort, TerminalPermissionMode } from '@shared/types'
 import { useStore } from '../store'
 import { useDialog } from '../lib/useDialog'
 
@@ -22,10 +22,14 @@ export default function TerminalStartDialog(): React.JSX.Element | null {
   const closeDialog = useStore((state) => state.closeTerminalDialog)
   const startTerminal = useStore((state) => state.startTerminal)
   const [mode, setMode] = useState<TerminalPermissionMode>(defaultMode)
+  const [effort, setEffort] = useState<TerminalEffort | 'default'>('default')
   const dialogRef = useDialog(Boolean(request), closeDialog)
 
   useEffect(() => {
-    if (request) setMode(defaultMode)
+    if (request) {
+      setMode(defaultMode)
+      setEffort('default')
+    }
   }, [request, defaultMode])
 
   if (!request) return null
@@ -92,6 +96,21 @@ export default function TerminalStartDialog(): React.JSX.Element | null {
         <p className="dialog-hint">
           运行中可在 Claude 终端内用 Shift+Tab 切换权限模式；具体工具授权由 Claude 原生提示处理。
         </p>
+        <label className="dialog-field">
+          <span>Effort</span>
+          <select
+            value={effort}
+            onChange={(event) =>
+              setEffort(event.target.value as TerminalEffort | 'default')
+            }
+          >
+            <option value="default">默认（模型默认）</option>
+            <option value="max">max — 最深推理（更慢）</option>
+          </select>
+        </label>
+        <p className="dialog-hint">
+          会话中可输入 /effort 切换；滑块里按 s 仅本会话，Enter 会保存为以后默认。
+        </p>
         {mode === 'bypassPermissions' && (
           <p className="dialog-hint" style={{ color: 'var(--danger)' }}>
             bypassPermissions 会跳过所有权限检查，仅建议在隔离环境使用；公司策略可能禁用。
@@ -117,7 +136,8 @@ export default function TerminalStartDialog(): React.JSX.Element | null {
                     ? `${request.sessionTitle} · 副本`
                     : '副本对话',
                   kind: 'fork',
-                  mode
+                  mode,
+                  ...(effort === 'default' ? {} : { effort })
                 })
                 return
               }
@@ -128,7 +148,8 @@ export default function TerminalStartDialog(): React.JSX.Element | null {
                 sessionId: request.sessionId,
                 sessionTitle: request.sessionTitle,
                 kind: request.kind,
-                mode
+                mode,
+                ...(effort === 'default' ? {} : { effort })
               })
             }}
           >

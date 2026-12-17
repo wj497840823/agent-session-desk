@@ -22,4 +22,10 @@ describe('embedded terminal IME environment', () => {
     expect(env.NO_PROXY).toContain('localhost')
     expect(env.NO_PROXY).toContain('example.com')
   })
+
+  it('drops an inherited effort override so each terminal can choose', () => {
+    vi.stubEnv('CLAUDE_CODE_EFFORT_LEVEL', 'max')
+    expect(terminalEnv().CLAUDE_CODE_EFFORT_LEVEL).toBeUndefined()
+    expect(process.env.CLAUDE_CODE_EFFORT_LEVEL).toBe('max')
+  })
 })
