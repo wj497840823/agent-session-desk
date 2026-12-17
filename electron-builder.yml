@@ -41,8 +41,10 @@ win:
   artifactName: ClaudeSessionDesk-${version}-win-${arch}.${ext}
 mac:
   category: public.app-category.developer-tools
-  icon: build/icon.png
-  artifactName: ClaudeSessionDesk-${version}-mac-${arch}.${ext}
+  icon: build/icon.icns
+  electronLanguages:
+    - zh-CN
+    - en-US
   target:
     - target: dmg
       arch:
@@ -52,6 +54,9 @@ mac:
       arch:
         - x64
         - arm64
+  # 无开发者证书：跳过正式签名，afterPack 里做 ad-hoc 签名保证 M1 可运行
+  identity: null
+  artifactName: ClaudeSessionDesk-${version}-mac-${arch}.${ext}
 portable:
   artifactName: ClaudeSessionDesk-${version}-portable.exe
   splashImage: build/splash.bmp
@@ -63,21 +68,5 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Claude Session Desk
   artifactName: ClaudeSessionDesk-${version}-setup.${ext}
-mac:
-  category: public.app-category.developer-tools
-  icon: build/icon.icns
-  electronLanguages:
-    - zh-CN
-    - en-US
-  target:
-    - target: dmg
-      arch:
-        - arm64
-    - target: zip
-      arch:
-        - arm64
-  # 无开发者证书：跳过正式签名，afterPack 里做 ad-hoc 签名保证 M1 可运行
-  identity: null
-  artifactName: ClaudeSessionDesk-${version}-mac-${arch}.${ext}
 dmg:
   sign: false
