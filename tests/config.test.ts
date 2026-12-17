@@ -171,6 +171,49 @@ describe('ConfigStore', () => {
     })
   })
 
+  it('stores, trims and clears custom session titles', async () => {
+    const { dir, config } = await store()
+    await config.setFavorite('favorite-session', true)
+    await config.updateSettings({ theme: 'dark' })
+
+    await expect(config.setSessionTitle('session-a', '  自定义名称  ')).resolves.toEqual({
+      'session-a': '自定义名称'
+    })
+    await config.setSessionTitle('session-b', '另一个名称')
+    expect(await config.readTitles()).toEqual({
+      'session-a': '自定义名称',
+      'session-b': '另一个名称'
+    })
+    expect(await config.readFavorites()).toEqual(['favorite-session'])
+    expect(await config.readSettings()).toMatchObject({ theme: 'dark' })
+
+    await config.setSessionTitle('session-a', '   ')
+    expect(await config.readTitles()).toEqual({ 'session-b': '另一个名称' })
+    await config.removeTitles(['session-b'])
+    expect(await config.readTitles()).toEqual({})
+
+    const raw = JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'))
+    expect(raw.titles).toBeUndefined()
+    expect(raw.favorites).toEqual(['favorite-session'])
+    expect(raw.settings).toMatchObject({ theme: 'dark' })
+  })
+
+  it('truncates oversized titles and drops malformed title entries', async () => {
+    const { dir, config } = await store()
+    await writeFile(
+      join(dir, 'config.json'),
+      JSON.stringify({
+        version: 1,
+        favorites: [],
+        titles: { long: 'x'.repeat(100), bad: 7, blank: '   ' }
+      }),
+      'utf8'
+    )
+    expect(await config.readTitles()).toEqual({ long: 'x'.repeat(80) })
+    await config.setSessionTitle('long', 'y'.repeat(100))
+    expect(await config.readTitles()).toEqual({ long: 'y'.repeat(80) })
+  })
+
   it('round-trips the metadata cache and ignores corrupt cache data', async () => {
     const { dir, config } = await store()
     const cache = {

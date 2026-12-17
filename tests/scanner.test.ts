@@ -86,6 +86,39 @@ describe('Scanner', () => {
     expect(result.projectPaths['E--demo']).toBe(realProject)
   })
 
+  it('applies custom titles to transcript and history sessions', async () => {
+    const { root, configDir, realProject, config } = await setup()
+    await config.setSessionTitle(SID1, '自定义活动会话')
+    await config.setSessionTitle(H1, '自定义历史会话')
+    const historyFile = join(configDir, 'history.jsonl')
+    await writeJsonl(historyFile, [
+      {
+        display: '历史提示',
+        pastedContents: {},
+        timestamp: 1000,
+        project: realProject,
+        sessionId: H1
+      }
+    ])
+
+    const result = await new Scanner(root, config, historyFile, {
+      ...DEFAULT_APP_SETTINGS,
+      loadHistory: true
+    }).scan()
+
+    expect(result.snapshot.sessions.find((session) => session.id === SID1)).toMatchObject({
+      title: '自定义活动会话',
+      titleSource: 'custom'
+    })
+    expect(result.snapshot.sessions.find((session) => session.id === H1)).toMatchObject({
+      title: '自定义历史会话',
+      titleSource: 'custom'
+    })
+    expect(result.snapshot.sessions.find((session) => session.id === SID2)?.titleSource).not.toBe(
+      'custom'
+    )
+  })
+
   it('writes the metadata cache', async () => {
     const { root, configDir, config } = await setup()
     await new Scanner(root, config, join(configDir, 'history.jsonl')).scan()

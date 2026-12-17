@@ -768,6 +768,24 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+.session-title-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 1px 4px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  outline: none;
+}
+.embedded-sessions .session-title-input {
+  font-size: 12.5px;
+  font-weight: 500;
+}
 .session-meta {
   margin-top: 4px;
   display: flex;

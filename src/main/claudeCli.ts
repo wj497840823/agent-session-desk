@@ -66,12 +66,21 @@ export function resolveClaudeLauncher(): ClaudeLauncher {
 
   const home = homedir()
   const isWindows = process.platform === 'win32'
+  const isMac = process.platform === 'darwin'
   const names = isWindows
     ? ['claude.exe', 'claude.cmd', 'claude', 'claude.bat']
     : ['claude']
   const candidates = [
     ...names.map((name) => join(home, '.local', 'bin', name)),
     ...names.map((name) => join(home, '.claude', 'local', name)),
+    ...(isMac
+      ? [
+          ...names.map((name) => join('/opt/homebrew/bin', name)),
+          ...names.map((name) => join('/usr/local/bin', name)),
+          ...names.map((name) => join(home, '.bun', 'bin', name)),
+          ...names.map((name) => join(home, '.npm-global', 'bin', name))
+        ]
+      : []),
     ...(isWindows && process.env.APPDATA
       ? names.map((name) => join(process.env.APPDATA!, 'npm', name))
       : []),
@@ -127,8 +136,16 @@ export function buildClaudeLaunch(
   return { file: command, args }
 }
 
-export const CLAUDE_CLI_HINT =
+const WINDOWS_CLI_HINT =
   '未找到 Windows 版 Claude Code CLI。请先在当前 Windows 用户下安装 Claude Code，' +
   '并确认在命令提示符执行 claude 能正常启动；' +
   '如果安装在非标准位置，请设置环境变量 CLAUDE_CLI_PATH 指向 claude.exe 或 claude.cmd。' +
   '如果 claude 只安装在 WSL 中，Windows 应用无法直接使用它。'
+
+const MAC_CLI_HINT =
+  '未找到 Claude Code CLI。请先安装 Claude Code（例如 npm install -g @anthropic-ai/claude-code），' +
+  '并确认在终端执行 claude 能正常启动；' +
+  '如果安装在非标准位置，请设置环境变量 CLAUDE_CLI_PATH 指向 claude 可执行文件。'
+
+export const CLAUDE_CLI_HINT =
+  process.platform === 'darwin' ? MAC_CLI_HINT : WINDOWS_CLI_HINT

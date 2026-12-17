@@ -6,6 +6,7 @@ export const IPC = {
   sessionHistoryDetail: 'session:history-detail',
   sessionSearch: 'session:search',
   sessionFavorite: 'session:favorite',
+  sessionRename: 'session:rename',
   sessionResume: 'session:resume',
   sessionDelete: 'session:delete',
   sessionsDelete: 'sessions:delete',

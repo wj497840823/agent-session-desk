@@ -23,6 +23,8 @@ const api: ClaudeViewApi = {
     ipcRenderer.invoke(IPC.sessionSearch, query, requestId),
   setFavorite: (sessionKey, favorite) =>
     ipcRenderer.invoke(IPC.sessionFavorite, sessionKey, favorite),
+  renameSession: (sessionKey, title) =>
+    ipcRenderer.invoke(IPC.sessionRename, sessionKey, title),
   resumeSession: (sessionKey) => ipcRenderer.invoke(IPC.sessionResume, sessionKey),
   deleteSession: (sessionKey) => ipcRenderer.invoke(IPC.sessionDelete, sessionKey),
   deleteSessions: (sessionKeys) => ipcRenderer.invoke(IPC.sessionsDelete, sessionKeys),

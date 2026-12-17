@@ -188,6 +188,7 @@ interface AppState {
   closeTerminal: (key: string) => void
   closeTerminals: (keys: string[]) => void
   setActiveTerminal: (key: string) => void
+  setTerminalSessionTitle: (sessionId: string, title: string) => void
   setTerminalStatus: (key: string, status: TerminalStatus) => void
   setTerminalActivity: (sessionId: string, activity: TerminalActivity) => void
   clearTerminalActivity: (sessionId: string) => void
@@ -457,6 +458,15 @@ export const useStore = create<AppState>()((set) => ({
       const terminal = state.terminals.find((tab) => tab.key === activeTab)
       return { ...(terminal ? terminalNavigation(state, terminal) : { followActiveTerminal: false }),
         activeTab, terminalFocused: false }
+    }),
+  setTerminalSessionTitle: (sessionId, title) =>
+    set((state) => {
+      if (!state.terminals.some((tab) => tab.sessionId === sessionId)) return {}
+      return {
+        terminals: state.terminals.map((tab) =>
+          tab.sessionId === sessionId ? { ...tab, sessionTitle: title } : tab
+        )
+      }
     }),
   setTerminalStatus: (key, status) =>
     set((state) => ({

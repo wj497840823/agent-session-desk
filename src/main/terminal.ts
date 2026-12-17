@@ -97,6 +97,20 @@ export function terminalEnv(): Record<string, string> {
     if (gitBash) env.CLAUDE_CODE_GIT_BASH_PATH = gitBash
   }
 
+  // Apps launched from Finder/Dock get a minimal PATH. Add the common
+  // macOS install locations so claude and its node runtime stay reachable.
+  if (process.platform === 'darwin') {
+    const extra = [
+      '/opt/homebrew/bin',
+      '/usr/local/bin',
+      join(homedir(), '.local', 'bin'),
+      join(homedir(), '.bun', 'bin')
+    ]
+    const current = (env.PATH ?? '').split(':').filter(Boolean)
+    const missing = extra.filter((dir) => !current.includes(dir))
+    if (missing.length > 0) env.PATH = [...missing, ...current].join(':')
+  }
+
   env.TERM = 'xterm-256color'
   env.COLORTERM = 'truecolor'
   // Hook relay traffic goes to loopback; never let a configured proxy carry it.

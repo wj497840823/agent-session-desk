@@ -1,8 +1,8 @@
 # Claude Session Desk
 
-Windows 上的 Claude Code 会话工作台。[GitHub 仓库](https://github.com/wj497840823/claude-session-desk) · [下载 Releases](https://github.com/wj497840823/claude-session-desk/releases)。应用显示名称为 **Claude Session Desk**，中文界面副标题为“会话工作台”。
+Windows / macOS 上的 Claude Code 会话工作台。[GitHub 仓库](https://github.com/wj497840823/claude-session-desk) · [下载 Releases](https://github.com/wj497840823/claude-session-desk/releases)。应用显示名称为 **Claude Session Desk**，中文界面副标题为“会话工作台”。
 
-一个 Windows 桌面应用，用来浏览、搜索和管理本机 Claude Code 的历史会话，并可以直接在应用内与 Claude 对话，或一键在新终端中 `claude --resume` 回到原会话。
+一个桌面应用，用来浏览、搜索和管理本机 Claude Code 的历史会话，并可以直接在应用内与 Claude 对话，或一键在新终端中 `claude --resume` 回到原会话。
 
 这是独立开发的非官方工具。运行真实对话需要自行安装并登录 Claude Code CLI，项目不包含该 CLI 或任何登录凭据。
 
@@ -19,9 +19,13 @@ Windows 上的 Claude Code 会话工作台。[GitHub 仓库](https://github.com/
 ```
 便携版：dist/ClaudeSessionDesk-1.3.0-portable.exe
 安装包：dist/ClaudeSessionDesk-1.3.0-setup.exe
+macOS：dist/ClaudeSessionDesk-1.3.0-mac-x64.dmg
+       dist/ClaudeSessionDesk-1.3.0-mac-arm64.dmg
 ```
 
 安装包按当前用户安装，可选择安装目录，并创建开始菜单和桌面快捷方式。便携版双击即可运行，无需安装。首次运行 Windows 可能提示 SmartScreen（未签名应用），选择「更多信息 → 仍要运行」即可。
+
+macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：在 Finder 中右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Claude Session Desk.app"` 后重新启动。
 
 ## 1.3.0：审批闭环、任务重试与自动化
 
@@ -292,13 +296,15 @@ Claude Code 默认只保留 **30 天**的会话 transcript（`cleanupPeriodDays`
 
 点击「在终端恢复」后，应用会：
 
-1. 在会话对应的项目目录打开新的命令提示符窗口；
+1. 在会话对应的项目目录打开新的终端窗口（Windows 为命令提示符，macOS 为 Terminal.app）；
 2. 执行 `claude --resume <sessionId>`。
 
 前提是本机已安装并登录 Claude Code CLI。应用会优先使用：
 
 - 环境变量 `CLAUDE_CLI_PATH`；
-- `%USERPROFILE%\.local\bin\claude.exe`；
+- `~/.local/bin/claude`（macOS）；
+- `%USERPROFILE%\.local\bin\claude.exe`（Windows）；
+- macOS 上还会检查 `/opt/homebrew/bin`、`/usr/local/bin`、`~/.bun/bin`、`~/.npm-global/bin`；
 - 否则回退到 PATH 中的 `claude`。
 
 ## Claude CLI 启动失败排查
@@ -311,18 +317,20 @@ Claude Code 默认只保留 **30 天**的会话 transcript（`cleanupPeriodDays`
 
 验证方法：在 Windows 命令提示符执行 `claude --version` 能正常输出，应用内终端才能启动。
 
+macOS 上如果提示找不到 CLI，先在终端执行 `claude --version` 确认可运行；通过 Homebrew 或 npm 安装后仍找不到时，可设置 `CLAUDE_CLI_PATH` 指向 `claude` 可执行文件。
+
 ## 数据与安全
 
 - 应用会读取 Claude 会话文件，并执行两类删除：
   - 活动会话：`.jsonl` 及附属目录移入系统回收站。
   - 历史记录：先从 `~/.claude/history.jsonl` 自动备份，再移除对应 sessionId 的提示行。
-- 收藏和元信息缓存在 `%APPDATA%\claude-session-manager\`，不会修改 Claude 会话内容。
+- 收藏和元信息缓存在 `%APPDATA%\claude-session-manager\`（macOS 为 `~/Library/Application Support/claude-session-manager/`），不会修改 Claude 会话内容。
 - 删除只影响选中的 `.jsonl` 及同名附属目录（`subagents/`、`tool-results/`）。
 - 工具输出的完整内容若被 Claude 外部化保存，应用只提供「打开完整输出」，不会自动读取。
 
 ## 开发
 
-环境：Node 24+、Windows。
+环境：Node 24+、Windows 或 macOS（macOS 打包必须在 macOS 上进行）。
 
 ```powershell
 npm ci
@@ -331,6 +339,7 @@ npm test           # 单元测试
 npm run typecheck  # 类型检查
 npm run build      # 构建到 out/
 npm run package    # 打包便携版、NSIS 安装包和 ZIP 到 dist/
+npm run package:mac  # 打包 macOS dmg/zip（x64 + arm64）到 dist/
 ```
 
 首次安装 Electron 时若下载失败，可使用镜像：
@@ -360,8 +369,8 @@ npm run dev
 - 仅历史会话没有完整对话，无法恢复或导出完整内容。
 - 应用内对话不默认提供 `bypassPermissions`（跳过所有权限）；具体工具授权使用 Claude 原生提示和 `/permissions`。
 - 如果 Claude 的 fullscreen TUI 在 xterm 中启动失败，CLI 会回退到 classic renderer；功能不受影响。
-- 便携版只包含 Windows x64 的 node-pty 原生模块。
+- Windows 包只包含 `win32-x64` 的 node-pty 原生模块；macOS 包包含 `darwin-x64` 与 `darwin-arm64`。
 - 不展示子代理（subagent）会话；它们随主会话一起保留/删除。
 - Claude Code 的本地 JSONL 格式属于内部实现，未来版本若改变字段，应用需要相应调整。
-- 不做代码签名和自动更新；安装包按当前用户安装，可选择安装目录。
+- 不做代码签名和自动更新；Windows 安装包按当前用户安装，可选择安装目录；macOS 包为未签名、未公证版本，首次打开需要手动放行。
 - 超大工具结果只展示截断后的预览。

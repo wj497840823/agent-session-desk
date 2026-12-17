@@ -1,4 +1,5 @@
-export type TitleSource = 'ai-title' | 'first-prompt' | 'fallback'
+export type TitleSource = 'custom' | 'ai-title' | 'first-prompt' | 'fallback'
+export const MAX_SESSION_TITLE_LENGTH = 80
 export type SessionSource = 'transcript' | 'history'
 export type TerminalPermissionMode =
   | 'follow'
@@ -597,6 +598,7 @@ export interface ClaudeViewApi {
   getHistoryDetail(sessionKey: string): Promise<HistoryDetail>
   search(query: string, requestId: number): Promise<SearchResponse>
   setFavorite(sessionKey: string, favorite: boolean): Promise<string[]>
+  renameSession(sessionKey: string, title: string): Promise<Snapshot>
   resumeSession(sessionKey: string): Promise<ActionResult>
   deleteSession(sessionKey: string): Promise<ActionResult>
   deleteSessions(sessionKeys: string[]): Promise<BatchDeleteResult>

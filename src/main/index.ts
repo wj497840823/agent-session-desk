@@ -427,7 +427,16 @@ if (!gotSingleInstanceLock) {
   })
 
   app.whenReady().then(async () => {
-    Menu.setApplicationMenu(null)
+    if (process.platform === 'darwin') {
+      // Keep standard macOS shortcuts (Cmd+C/V/Q) available.
+      Menu.setApplicationMenu(Menu.buildFromTemplate([
+        { role: 'appMenu' },
+        { role: 'editMenu' },
+        { role: 'windowMenu' }
+      ]))
+    } else {
+      Menu.setApplicationMenu(null)
+    }
     const settings = await config.readSettings()
     minimizeToTray = settings.minimizeToTray
     desktopNotifications = settings.desktopNotifications

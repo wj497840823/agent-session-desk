@@ -38,6 +38,8 @@ npm run package
 node scripts/verify-package.cjs
 ```
 
+macOS 包需在 macOS 上执行 `npm run package:mac`，生成 x64/arm64 的 dmg 与 zip；`verify-package.cjs` 仅检查 Windows 包。
+
 默认生成 Windows x64 便携版、安装版和 ZIP。许可证与第三方声明包含在新的应用包内。Electron 自带的 `LICENSE.electron.txt`、`LICENSES.chromium.html` 和 node-pty 的第三方许可仍需保留。
 
 本项目按 [MIT](LICENSE) 开源；依赖保留各自许可证，见 [第三方声明](THIRD_PARTY_NOTICES.md)。

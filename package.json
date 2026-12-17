@@ -1,6 +1,6 @@
 {
   "name": "claude-session-desk",
-  "version": "1.4.5",
+  "version": "1.5.0",
   "description": "Browse and resume local Claude Code sessions",
   "main": "./out/main/index.js",
   "author": "local",
@@ -13,7 +13,8 @@
     "test": "vitest run",
     "test:smoke": "npm run build && node scripts/run-smoke.cjs",
     "test:watch": "vitest",
-    "package": "npm run build && electron-builder --win --x64"
+    "package": "npm run build && electron-builder --win --x64",
+    "package:mac": "npm run build && electron-builder --mac"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.11.0",

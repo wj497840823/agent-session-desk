@@ -19,6 +19,7 @@ import type {
   SessionUsage,
   Snapshot
 } from '@shared/types'
+import { MAX_SESSION_TITLE_LENGTH } from '@shared/types'
 import { ConfigStore } from './config'
 import {
   CLAUDE_CLI_HINT,
@@ -268,6 +269,24 @@ export class AppServices {
     return favorites
   }
 
+  async renameSession(sessionKey: string, title: string): Promise<Snapshot> {
+    const parsed = parseSessionKey(sessionKey)
+    if (!parsed) throw new Error('非法会话标识')
+    const normalized = title.trim()
+    if (normalized.length > MAX_SESSION_TITLE_LENGTH) {
+      throw new Error(`会话名称不能超过 ${MAX_SESSION_TITLE_LENGTH} 个字符`)
+    }
+    if (/[\u0000-\u001f\u007f]/.test(normalized)) {
+      throw new Error('会话名称不能包含控制字符')
+    }
+    const index = await this.ensureIndex()
+    if (!index.snapshot.sessions.some((session) => session.id === parsed.sessionId)) {
+      throw new Error('会话不存在')
+    }
+    await this.config.setSessionTitle(parsed.sessionId, normalized || null)
+    return this.refresh(true)
+  }
+
   async resume(sessionKey: string): Promise<ActionResult> {
     const { summary } = await this.findSession(sessionKey)
     if (summary.source === 'history') {
@@ -293,7 +312,7 @@ export class AppServices {
     try {
       const command = tryBuildCommand(summary.projectPath, summary.id, executable)
       if (!command) return { ok: false, message: '无法构造恢复命令' }
-      const { file, args } = buildResumeSpawnArgs(summary.id, executable)
+      const { file, args } = buildResumeSpawnArgs(summary.projectPath, summary.id, executable)
       const child = spawn(file, args, {
         cwd: summary.projectPath,
         detached: true,
@@ -366,8 +385,11 @@ export class AppServices {
         errors.push(`${summary.title}：${errorMessage(error)}`)
       }
     }
-    await this.config.removeFavorites(targets.filter((_, i) => deletedKeys.includes(keys[i]))
-      .map(({ summary }) => summary.id)).catch(() => undefined)
+    const deletedIds = targets.filter((_, i) => deletedKeys.includes(keys[i]))
+      .map(({ summary }) => summary.id)
+    await this.config.removeFavorites(deletedIds).catch(() => undefined)
+      await this.config.removeTitles(deletedIds).catch(() => undefined)
+    await this.config.removeTitles(deletedIds).catch(() => undefined)
     this.detailCache.clear()
     await this.refresh(true)
     return {
@@ -436,6 +458,7 @@ export class AppServices {
         return { ok: false, message: '没有找到可删除的历史记录' }
       }
       await this.config.removeFavorites(ids).catch(() => undefined)
+      await this.config.removeTitles(ids).catch(() => undefined)
       this.detailCache.clear()
       await this.refresh(true)
       return {
@@ -533,6 +556,7 @@ export class AppServices {
       }
     } catch (error) {
       await this.config.removeFavorites(deletedIds).catch(() => undefined)
+      await this.config.removeTitles(deletedIds).catch(() => undefined)
       this.detailCache.clear()
       await this.refresh(true).catch(() => undefined)
       return {
@@ -544,6 +568,7 @@ export class AppServices {
     }
 
     await this.config.removeFavorites(deletedIds).catch(() => undefined)
+      await this.config.removeTitles(deletedIds).catch(() => undefined)
     this.detailCache.clear()
     await this.refresh(true)
     return {

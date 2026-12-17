@@ -210,6 +210,13 @@ export function registerIpc(
     return services.setFavorite(requireString(key, 'sessionKey'), favorite)
   })
 
+  ipcMain.handle(IPC.sessionRename, (_event, key: unknown, title: unknown) =>
+    services.renameSession(
+      requireString(key, 'sessionKey'),
+      requireText(title, 'title')
+    )
+  )
+
   ipcMain.handle(IPC.sessionResume, (_event, key: unknown) =>
     services.resume(requireString(key, 'sessionKey'))
   )

@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import {
   DEFAULT_APP_SETTINGS,
+  MAX_SESSION_TITLE_LENGTH,
   type AppSettings,
   type AppTheme,
   type SessionClickAction,
@@ -25,10 +26,31 @@ export interface MetaCache {
 interface AppConfig {
   version: 1
   favorites: string[]
+  titles?: Record<string, string>
   settings?: Partial<AppSettings>
 }
 
 const DEFAULT_CONFIG: AppConfig = { version: 1, favorites: [] }
+
+function normalizeTitles(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+  const titles: Record<string, string> = {}
+  for (const [sessionId, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof value !== 'string') continue
+    const title = value.trim().slice(0, MAX_SESSION_TITLE_LENGTH)
+    if (title) titles[sessionId] = title
+  }
+  return titles
+}
+
+function withTitles(config: AppConfig, titles: Record<string, string>): AppConfig {
+  return {
+    version: 1,
+    favorites: config.favorites,
+    ...(Object.keys(titles).length > 0 ? { titles } : {}),
+    ...(config.settings ? { settings: config.settings } : {})
+  }
+}
 const THEMES: AppTheme[] = ['system', 'light', 'dark']
 const PERMISSION_MODES: TerminalPermissionMode[] = [
   'follow',
@@ -146,6 +168,7 @@ export class ConfigStore {
       favorites: Array.isArray(config.favorites)
         ? config.favorites.filter((id): id is string => typeof id === 'string')
         : [],
+      titles: normalizeTitles(config.titles),
       ...(config.settings && typeof config.settings === 'object'
         ? { settings: config.settings }
         : {})
@@ -154,6 +177,10 @@ export class ConfigStore {
 
   async readFavorites(): Promise<string[]> {
     return (await this.readConfig()).favorites
+  }
+
+  async readTitles(): Promise<Record<string, string>> {
+    return (await this.readConfig()).titles ?? {}
   }
 
   async readSettings(): Promise<AppSettings> {
@@ -166,11 +193,11 @@ export class ConfigStore {
       const config = await this.readConfig()
       const current = normalizeSettings(config.settings)
       const next = normalizeSettings({ ...current, ...patch })
-      await writeJsonAtomic(this.configPath, {
+      await writeJsonAtomic(this.configPath, withTitles({
         version: 1,
         favorites: config.favorites,
         settings: next
-      } satisfies AppConfig)
+      }, normalizeTitles(config.titles)))
       return next
     })
   }
@@ -181,13 +208,46 @@ export class ConfigStore {
       const favorites = new Set(config.favorites)
       if (favorite) favorites.add(sessionId)
       else favorites.delete(sessionId)
-      const next: AppConfig = {
+      const next = withTitles({
         version: 1,
         favorites: [...favorites],
         ...(config.settings ? { settings: config.settings } : {})
-      }
+      }, normalizeTitles(config.titles))
       await writeJsonAtomic(this.configPath, next)
       return next.favorites
+    })
+  }
+
+  async setSessionTitle(
+    sessionId: string,
+    title: string | null
+  ): Promise<Record<string, string>> {
+    return this.enqueueConfig(async () => {
+      const config = await this.readConfig()
+      const titles = normalizeTitles(config.titles)
+      const trimmed = title?.trim().slice(0, MAX_SESSION_TITLE_LENGTH) ?? ''
+      if (trimmed) titles[sessionId] = trimmed
+      else delete titles[sessionId]
+      await writeJsonAtomic(this.configPath, withTitles({
+        version: 1,
+        favorites: config.favorites,
+        ...(config.settings ? { settings: config.settings } : {})
+      }, titles))
+      return titles
+    })
+  }
+
+  async removeTitles(sessionIds: string[]): Promise<Record<string, string>> {
+    return this.enqueueConfig(async () => {
+      const config = await this.readConfig()
+      const titles = normalizeTitles(config.titles)
+      for (const sessionId of sessionIds) delete titles[sessionId]
+      await writeJsonAtomic(this.configPath, withTitles({
+        version: 1,
+        favorites: config.favorites,
+        ...(config.settings ? { settings: config.settings } : {})
+      }, titles))
+      return titles
     })
   }
 
@@ -196,11 +256,11 @@ export class ConfigStore {
       const config = await this.readConfig()
       const favorites = new Set(config.favorites)
       for (const sessionId of sessionIds) favorites.delete(sessionId)
-      const next: AppConfig = {
+      const next: AppConfig = withTitles({
         version: 1,
         favorites: [...favorites],
         ...(config.settings ? { settings: config.settings } : {})
-      }
+      }, normalizeTitles(config.titles))
       await writeJsonAtomic(this.configPath, next)
       return next.favorites
     })

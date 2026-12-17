@@ -1,11 +1,12 @@
-import { Archive, Copy, Folder, Star, Trash2 } from 'lucide-react'
+import { Archive, Copy, Folder, Pencil, Star, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { SessionSummary } from '@shared/types'
+import { MAX_SESSION_TITLE_LENGTH, type SessionSummary } from '@shared/types'
 import {
   deleteHistorySessions,
   deleteTranscriptSessions,
   openSessionConversation,
+  renameSession,
   toggleFavorite
 } from '../lib/actions'
 import { filterSessions, formatRelativeTime, rangeSelection } from '../lib/sessionView'
@@ -70,6 +71,8 @@ export default function SessionList({ embedded = false, listView }: SessionListP
   const [deleting, setDeleting] = useState(false)
   const [visibleCount, setVisibleCount] = useState(20)
   const [contextMenu, setContextMenu] = useState<{ key: string; x: number; y: number } | null>(null)
+  const [renaming, setRenaming] = useState<{ key: string; value: string } | null>(null)
+  const renameCancelledRef = useRef(false)
   const menuRef = useRef<HTMLDivElement>(null)
   const selectAllRef = useRef<HTMLInputElement>(null)
   const activeRowRef = useRef<HTMLDivElement>(null)
@@ -231,6 +234,23 @@ export default function SessionList({ embedded = false, listView }: SessionListP
     handleSelect(session)
   }
 
+  const startRename = (session: SessionSummary): void => {
+    renameCancelledRef.current = false
+    setRenaming({ key: session.key, value: session.title })
+    setContextMenu(null)
+  }
+
+  const finishRename = (session: SessionSummary, value: string): void => {
+    const cancelled = renameCancelledRef.current
+    renameCancelledRef.current = false
+    setRenaming(null)
+    if (cancelled) return
+    const next = value.trim()
+    if (next === session.title) return
+    if (!next && session.titleSource !== 'custom') return
+    void renameSession(session.key, next)
+  }
+
   return (
     <section
       className={`${embedded ? 'embedded-sessions' : 'session-column'}${showSelectionToolbar ? ' has-selection' : ''}`}
@@ -319,11 +339,10 @@ export default function SessionList({ embedded = false, listView }: SessionListP
             tabIndex={0}
             onClick={(event) => handleRowClick(event, session)}
             onContextMenu={(event) => {
-              if (session.source !== 'transcript') return
               event.preventDefault()
               setContextMenu({ key: session.key,
                 x: Math.max(4, Math.min(event.clientX, window.innerWidth - 194)),
-                y: Math.max(4, Math.min(event.clientY, window.innerHeight - 170)) })
+                y: Math.max(4, Math.min(event.clientY, window.innerHeight - 220)) })
             }}
             onKeyDown={(event) => {
               if (event.target !== event.currentTarget) return
@@ -352,7 +371,34 @@ export default function SessionList({ embedded = false, listView }: SessionListP
               />
             )}
             <div className="session-main">
-              <div className="session-title">{session.title}</div>
+              {renaming?.key === session.key ? (
+                <input
+                  className="session-title-input"
+                  aria-label="重命名会话"
+                  autoFocus
+                  maxLength={MAX_SESSION_TITLE_LENGTH}
+                  value={renaming.value}
+                  onClick={(event) => event.stopPropagation()}
+                  onChange={(event) =>
+                    setRenaming({ key: session.key, value: event.target.value })
+                  }
+                  onFocus={(event) => event.currentTarget.select()}
+                  onBlur={(event) => finishRename(session, event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    event.stopPropagation()
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      event.currentTarget.blur()
+                    } else if (event.key === 'Escape') {
+                      event.preventDefault()
+                      renameCancelledRef.current = true
+                      event.currentTarget.blur()
+                    }
+                  }}
+                />
+              ) : (
+                <div className="session-title">{session.title}</div>
+              )}
               <div className="session-meta">
                 {session.source === 'history' && (
                   <span className="source-badge history">已清理</span>
@@ -449,33 +495,41 @@ export default function SessionList({ embedded = false, listView }: SessionListP
         <div className="menu session-context-menu" role="menu" ref={menuRef}
           style={{ position: 'fixed', left: contextMenu.x, top: contextMenu.y, width: 190, zIndex: 45 }}>
           <button role="menuitem" onClick={() => { selectSession(contextMenu.key); setContextMenu(null) }}>查看会话记录</button>
-          <button role="menuitem" disabled={!contextSession?.projectPath || !contextSession.cwdExists} onClick={() => {
-            if (!contextSession?.projectPath) return
-            openTerminalDialog({
-              kind: 'fork',
-              cwd: contextSession.projectPath,
-              projectName: projectNameOf(contextSession.projectPath, contextSession.projectKey, projects),
-              sessionId: contextSession.id,
-              sessionTitle: contextSession.title
-            })
-            setContextMenu(null)
-          }}>
-            <Copy size={14} />
-            复制并继续
+          <button role="menuitem" onClick={() => { if (contextSession) startRename(contextSession) }}>
+            <Pencil size={14} />
+            重命名
           </button>
-          <button role="menuitem" onClick={() => {
-            const target = contextSession
-            if (!target) return
-            toggleSessionArchive(target.id)
-            if (selectedKey === target.key && currentView.type !== 'archived') selectSession(null)
-            setContextMenu(null)
-          }}>
-            <Archive size={14} />
-            {currentView.type === 'archived' ? '取消归档' : '归档会话'}
-          </button>
-          <button role="menuitem" className="danger" disabled={deleting} onClick={() => {
-            setPendingDelete([contextMenu.key]); setContextMenu(null)
-          }}><Trash2 size={14} />删除会话</button>
+          {contextSession?.source === 'transcript' && (
+            <>
+              <button role="menuitem" disabled={!contextSession?.projectPath || !contextSession.cwdExists} onClick={() => {
+                if (!contextSession?.projectPath) return
+                openTerminalDialog({
+                  kind: 'fork',
+                  cwd: contextSession.projectPath,
+                  projectName: projectNameOf(contextSession.projectPath, contextSession.projectKey, projects),
+                  sessionId: contextSession.id,
+                  sessionTitle: contextSession.title
+                })
+                setContextMenu(null)
+              }}>
+                <Copy size={14} />
+                复制并继续
+              </button>
+              <button role="menuitem" onClick={() => {
+                const target = contextSession
+                if (!target) return
+                toggleSessionArchive(target.id)
+                if (selectedKey === target.key && currentView.type !== 'archived') selectSession(null)
+                setContextMenu(null)
+              }}>
+                <Archive size={14} />
+                {currentView.type === 'archived' ? '取消归档' : '归档会话'}
+              </button>
+              <button role="menuitem" className="danger" disabled={deleting} onClick={() => {
+                setPendingDelete([contextMenu.key]); setContextMenu(null)
+              }}><Trash2 size={14} />删除会话</button>
+            </>
+          )}
         </div>, document.body
       )}
       {pendingDelete && (

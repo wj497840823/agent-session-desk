@@ -102,6 +102,27 @@ export async function toggleFavorite(
   }
 }
 
+export async function renameSession(
+  sessionKey: string,
+  title: string
+): Promise<boolean> {
+  try {
+    const snapshot = await window.api.renameSession(sessionKey, title)
+    const state = useStore.getState()
+    state.setSnapshot(snapshot)
+    const sessionId = sessionKey.slice(sessionKey.lastIndexOf('/') + 1)
+    const renamed = snapshot.sessions.find((session) => session.id === sessionId)
+    if (renamed) state.setTerminalSessionTitle(sessionId, renamed.title)
+    return true
+  } catch (error) {
+    useStore.getState().showToast({
+      kind: 'error',
+      message: `重命名失败：${messageOf(error)}`
+    })
+    return false
+  }
+}
+
 export async function openProjectTerminal(
   projectKey: string
 ): Promise<ActionResult> {

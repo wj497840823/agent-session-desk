@@ -41,8 +41,10 @@ export class Scanner {
   ) {}
 
   async scan(): Promise<ScanResult> {
-    const [cache, favorites] = await Promise.all([
-      this.configStore.readCache(), this.configStore.readFavorites()
+    const [cache, favorites, titles] = await Promise.all([
+      this.configStore.readCache(),
+      this.configStore.readFavorites(),
+      this.configStore.readTitles()
     ])
     const favoriteIds = new Set(favorites)
     const projects: ProjectSummary[] = []
@@ -124,14 +126,15 @@ export class Scanner {
               const cwd = meta.cwd ?? ''
               const key = `${projectKey}/${meta.sessionId}`
               sessionFiles[key] = filePath
+              const customTitle = titles[meta.sessionId]
 
               const summary: SessionSummary = {
                 key,
                 id: meta.sessionId,
                 projectKey,
                 projectPath: cwd,
-                title: meta.title,
-                titleSource: meta.titleSource,
+                title: customTitle ?? meta.title,
+                titleSource: customTitle ? 'custom' : meta.titleSource,
                 createdAt: meta.createdAt,
                 updatedAt: meta.updatedAt,
                 messageCount: meta.messageCount,
@@ -227,13 +230,14 @@ export class Scanner {
           }
 
           const key = `history/${historySession.sessionId}`
+          const customTitle = titles[historySession.sessionId]
           const summary: SessionSummary = {
             key,
             id: historySession.sessionId,
             projectKey: project.key,
             projectPath: historySession.projectPath,
-            title: historySession.title,
-            titleSource: 'first-prompt',
+            title: customTitle ?? historySession.title,
+            titleSource: customTitle ? 'custom' : 'first-prompt',
             createdAt: historySession.createdAt,
             updatedAt: historySession.updatedAt,
             messageCount: historySession.prompts.length,
