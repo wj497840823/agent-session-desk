@@ -333,7 +333,7 @@ export class FeishuService {
         openId: owner,
         card: buildNoticeCard({
           title: '交互会话已回复完成',
-          text: input.text ?? `会话「${input.sessionTitle}」已完成这一轮回复，可以回到应用查看结果。需要你决定时会另发提问卡片。`
+          text: input.text ?? `「${input.sessionTitle}」已完成回复，可回到应用查看。`
         }),
         uuid: feishuAskUuid('notice', `${input.sessionId}:${this.now()}`)
       })

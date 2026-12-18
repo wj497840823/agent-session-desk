@@ -2054,7 +2054,7 @@ describe('FeishuService away mode approvals', () => {
     expect(ctx.transport.sent[0].uuid).toBe(feishuAskUuid('notice', 's-1:5000'))
     const json = JSON.stringify(ctx.transport.sent[0].card)
     expect(json).toContain('交互会话已回复完成')
-    expect(json).toContain('会话「重构项目」已完成这一轮回复，可以回到应用查看结果。需要你决定时会另发提问卡片。')
+    expect(json).toContain('「重构项目」已完成回复，可回到应用查看。')
     ctx.transport.failSends = true
     await expect(
       ctx.service.sendAwayNotice({ sessionId: 's-2', sessionTitle: 'x' })
