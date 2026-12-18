@@ -33,6 +33,8 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+export const AWAY_APPROVAL_TIMEOUT_MS = 55 * 60_000
+
 function findGitBash(): string | undefined {
   const configured = process.env.CLAUDE_CODE_GIT_BASH_PATH
   if (configured && existsSync(configured)) return configured
@@ -137,6 +139,7 @@ export class TerminalService {
   private hookRelay: HookRelayLike | null = null
   private approvalBroker: ApprovalBroker | null = null
   private scheduledSessionGuard: ((sessionId: string) => boolean) | null = null
+  private awayModeSource: (() => boolean) | null = null
   private claudeEnv: Record<string, string> = {}
 
   getFileContext(sessionId: string): FileScope | undefined {
@@ -153,6 +156,10 @@ export class TerminalService {
 
   setScheduledSessionGuard(guard: ((sessionId: string) => boolean) | null): void {
     this.scheduledSessionGuard = guard
+  }
+
+  setAwayModeSource(source: (() => boolean) | null): void {
+    this.awayModeSource = source
   }
 
   setClaudeEnv(env: Record<string, string>): void {
@@ -320,7 +327,10 @@ export class TerminalService {
       this.titles.get(ptyId) ?? 'Claude 对话'
     )
     if (!input) return undefined
-    const decision = await this.approvalBroker.request(input)
+    const decision = await this.approvalBroker.request(
+      input,
+      this.awayModeSource?.() ? AWAY_APPROVAL_TIMEOUT_MS : undefined
+    )
     // While waiting, the terminal stays in "approval"; once a decision is made
     // Claude resumes work (an allow continues the tool call, a deny continues
     // the turn).

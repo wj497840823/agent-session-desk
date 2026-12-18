@@ -47,16 +47,29 @@ const config = new ConfigStore(app.getPath('userData'))
 let mainWindow: BrowserWindow | null = null
 const services = new AppServices(dataRoot, config, () => mainWindow)
 let desktopNotifications = true
+let awayMode = false
 const notifiedAt = new Map<string, number>()
+const awayNotifiedAt = new Map<string, number>()
+let feishu: FeishuService | null = null
 
 function notifyTerminalActivity(event: TerminalActivityEvent & { title: string }): void {
+  if (event.activity !== 'idle' || !event.sessionId) return
+  const now = Date.now()
+  if (awayMode) {
+    if (now - (awayNotifiedAt.get(event.sessionId) ?? 0) >= 4000) {
+      awayNotifiedAt.set(event.sessionId, now)
+      void feishu?.sendAwayNotice({
+        sessionId: event.sessionId,
+        sessionTitle: event.title || 'Claude 对话'
+      })
+    }
+  }
   // Permission requests are announced by the approval broker, which has the
   // tool details and an "open approvals" action.
-  if (!desktopNotifications || event.activity !== 'idle' || !event.sessionId) return
+  if (!desktopNotifications) return
   if (!Notification.isSupported()) return
   const window = mainWindow
   if (window && !window.isDestroyed() && window.isVisible() && !window.isMinimized() && window.isFocused()) return
-  const now = Date.now()
   if (now - (notifiedAt.get(event.sessionId) ?? 0) < 4000) return
   notifiedAt.set(event.sessionId, now)
   try {
@@ -81,6 +94,7 @@ const approvals = new ApprovalBroker({
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(IPC.approvalsChanged, requests)
     }
+    void feishu?.reconcile()
   },
   notify: (request) => {
     if (!desktopNotifications || !Notification.isSupported()) return
@@ -101,8 +115,8 @@ const approvals = new ApprovalBroker({
   }
 })
 terminal.setApprovalBroker(approvals)
+terminal.setAwayModeSource(() => awayMode)
 const feishuConfig = new FeishuConfigStore(app.getPath('userData'), electronSecretCipher)
-let feishu: FeishuService | null = null
 let triggerService: TriggerService | null = null
 const scheduledTasks = new ScheduledTaskService({
   userData: app.getPath('userData'),
@@ -143,6 +157,11 @@ const feishuService = new FeishuService({
   tasks: scheduledTasks,
   transport: createSdkTransport(),
   registerApp: sdkRegisterApp,
+  approvals: {
+    list: () => approvals.list(),
+    resolve: (id, decision) => approvals.resolve(id, decision)
+  },
+  isAwayMode: () => awayMode,
   onChange: (status) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(IPC.feishuStatusChanged, status)
@@ -312,6 +331,40 @@ function applyAttention(summary: AttentionSummary): void {
   }
 }
 
+function buildTrayMenu(): Menu {
+  return Menu.buildFromTemplate([
+    {
+      label: '显示主窗口',
+      click: () => showMainWindow()
+    },
+    {
+      label: '离开模式（飞书接管交互审批）',
+      type: 'checkbox',
+      checked: awayMode,
+      click: () => {
+        void services.updateSettings({ awayMode: !awayMode }).then(async (settings) => {
+          await applySettings(settings)
+          updateTrayMenu()
+          if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IPC.dataChanged)
+        })
+      }
+    },
+    { type: 'separator' },
+    {
+      label: '退出',
+      click: () => {
+        isQuitting = true
+        app.quit()
+      }
+    }
+  ])
+}
+
+function updateTrayMenu(): void {
+  if (!tray) return
+  tray.setContextMenu(buildTrayMenu())
+}
+
 function createTray(): void {
   if (tray) return
   const candidates = app.isPackaged
@@ -330,22 +383,7 @@ function createTray(): void {
       ? `Claude Session Desk · ${lastAttention.total} 个对话待查看`
       : 'Claude Session Desk'
   )
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      {
-        label: '显示主窗口',
-        click: () => showMainWindow()
-      },
-      { type: 'separator' },
-      {
-        label: '退出',
-        click: () => {
-          isQuitting = true
-          app.quit()
-        }
-      }
-    ])
-  )
+  tray.setContextMenu(buildTrayMenu())
   tray.on('click', () => showMainWindow())
 }
 
@@ -369,12 +407,15 @@ function registerScreenshotShortcut(): void {
 async function applySettings(settings: AppSettings): Promise<void> {
   minimizeToTray = settings.minimizeToTray
   desktopNotifications = settings.desktopNotifications
+  awayMode = settings.awayMode === true
   localApiEnabled = settings.localApiEnabled
   nativeTheme.themeSource = settings.theme
   terminal.setClaudeEnv(settings.claudeEnv)
   scheduledTasks.setClaudeEnv(settings.claudeEnv)
   if (minimizeToTray) createTray()
   else destroyTray()
+  updateTrayMenu()
+  void feishu?.reconcile()
   await syncLocalApi()
 }
 
@@ -469,6 +510,7 @@ if (!gotSingleInstanceLock) {
     const settings = await config.readSettings()
     minimizeToTray = settings.minimizeToTray
     desktopNotifications = settings.desktopNotifications
+    awayMode = settings.awayMode === true
     localApiEnabled = settings.localApiEnabled
     nativeTheme.themeSource = settings.theme
     terminal.setClaudeEnv(settings.claudeEnv)

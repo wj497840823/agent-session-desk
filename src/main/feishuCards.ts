@@ -23,9 +23,27 @@ export type FeishuCardOutcome =
   | { kind: 'deleted' }
   | { kind: 'stale' }
 
+export interface FeishuApprovalCardInput {
+  requestId: string
+  sessionTitle: string
+  toolName: string
+  toolInput: string
+  cwd?: string
+  createdAt: number
+}
+
+export type FeishuApprovalOutcome =
+  | 'allowed'
+  | 'denied'
+  | 'handled'
+  | 'stale'
+  | 'away-off'
+  | 'expired'
+
 export type FeishuCardAction =
   | { kind: 'choice'; taskId: string; runId: string; index: number }
   | { kind: 'text'; taskId: string; runId: string }
+  | { kind: 'approval'; requestId: string; decision: 'allow' | 'deny' }
   | { kind: 'test' }
 
 const MAX_OPTIONS = 5
@@ -35,6 +53,13 @@ const MAX_CARD_TEXT = 3500
 const MAX_PROJECT = 300
 const MAX_TAG = 40
 const MAX_ANSWER_PREVIEW = 500
+const MAX_APPROVAL_TITLE = 150
+const MAX_APPROVAL_TOOL = 120
+const MAX_APPROVAL_CWD = 300
+const MAX_APPROVAL_INPUT = 1500
+const MAX_APPROVAL_REQUEST_ID = 100
+const MAX_NOTICE_TITLE = 200
+const MAX_NOTICE_TEXT = 1000
 const TEXT_SUBMIT_PREFIX = 'feishu_text_submit__'
 const TEXT_SUBMIT_RE = /^feishu_text_submit__([A-Za-z0-9-]{1,80})__([A-Za-z0-9-]{1,80})$/
 const MARKDOWN_ESCAPE_RE = /[&*\[\]()<>_`~#\\]/g
@@ -110,6 +135,18 @@ export function parseCardAction(value: unknown): FeishuCardAction | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   const record = value as Record<string, unknown>
   if (record.kind === 'test') return { kind: 'test' }
+  if (record.kind === 'approval') {
+    const requestId = typeof record.requestId === 'string' ? record.requestId : ''
+    const decision = record.decision
+    if (
+      !requestId ||
+      requestId.length > MAX_APPROVAL_REQUEST_ID ||
+      (decision !== 'allow' && decision !== 'deny')
+    ) {
+      return null
+    }
+    return { kind: 'approval', requestId, decision }
+  }
   const taskId = typeof record.taskId === 'string' ? record.taskId : ''
   const runId = typeof record.runId === 'string' ? record.runId : ''
   if (!taskId || taskId.length > 80 || !runId || runId.length > 80) return null
@@ -224,6 +261,117 @@ export function buildResolvedCard(input: FeishuAskCardInput, outcome: FeishuCard
         { tag: 'markdown', content: textLimit(input.text || '（无补充说明）') },
         { tag: 'markdown', content: metaLine(input) },
         { tag: 'markdown', content: `**${outcomeMessage(outcome)}**` }
+      ]
+    }
+  }
+}
+
+function approvalTitle(input: Pick<FeishuApprovalCardInput, 'sessionTitle'>): string {
+  return `交互会话等待确认 · ${truncate(input.sessionTitle, MAX_APPROVAL_TITLE)}`
+}
+
+function approvalMetaLine(input: FeishuApprovalCardInput): string {
+  const cwd = truncate(input.cwd ?? '', MAX_APPROVAL_CWD) || '（未知）'
+  return `**工具**：${escapeMarkdown(truncate(input.toolName, MAX_APPROVAL_TOOL))}\n**目录**：${escapeMarkdown(cwd)}\n**时间**：${formatFeishuTime(input.createdAt)}`
+}
+
+function approvalInputElement(input: FeishuApprovalCardInput): Record<string, unknown> {
+  return {
+    tag: 'div',
+    text: {
+      tag: 'plain_text',
+      content: truncate(input.toolInput, MAX_APPROVAL_INPUT) || '（无参数）'
+    }
+  }
+}
+
+function approvalOutcomeMessage(outcome: FeishuApprovalOutcome): string {
+  switch (outcome) {
+    case 'allowed':
+      return '已允许此操作'
+    case 'denied':
+      return '已拒绝此操作'
+    case 'handled':
+      return '已在应用内处理'
+    case 'stale':
+      return '该审批已处理或已失效'
+    case 'away-off':
+      return '离开模式已关闭，请在应用内处理'
+    case 'expired':
+      return '审批已超时失效'
+  }
+}
+
+export function buildApprovalCard(input: FeishuApprovalCardInput): FeishuCard {
+  const button = (
+    label: string,
+    type: 'primary' | 'default',
+    decision: 'allow' | 'deny'
+  ): Record<string, unknown> => ({
+    tag: 'button',
+    text: { tag: 'plain_text', content: label },
+    type,
+    behaviors: [{
+      type: 'callback',
+      value: { v: 1, kind: 'approval', requestId: input.requestId, decision }
+    }]
+  })
+  return {
+    schema: '2.0',
+    config: { update_multi: true, enable_forward: false },
+    header: {
+      title: { tag: 'plain_text', content: approvalTitle(input) },
+      subtitle: { tag: 'plain_text', content: '来源：交互会话' },
+      template: 'orange'
+    },
+    body: {
+      elements: [
+        { tag: 'markdown', content: approvalMetaLine(input) },
+        approvalInputElement(input),
+        button('允许', 'primary', 'allow'),
+        button('拒绝', 'default', 'deny'),
+        { tag: 'markdown', content: '离开模式已开启 · 仅绑定接收人可操作。' }
+      ]
+    }
+  }
+}
+
+export function buildApprovalResolvedCard(
+  input: FeishuApprovalCardInput,
+  outcome: FeishuApprovalOutcome
+): FeishuCard {
+  return {
+    schema: '2.0',
+    config: { update_multi: true, enable_forward: false },
+    header: {
+      title: { tag: 'plain_text', content: approvalTitle(input) },
+      subtitle: { tag: 'plain_text', content: '来源：交互会话' },
+      template: outcome === 'allowed' ? 'green' : 'grey'
+    },
+    body: {
+      elements: [
+        { tag: 'markdown', content: approvalMetaLine(input) },
+        approvalInputElement(input),
+        { tag: 'markdown', content: `**${approvalOutcomeMessage(outcome)}**` }
+      ]
+    }
+  }
+}
+
+export function buildNoticeCard(input: { title: string; text: string }): FeishuCard {
+  return {
+    schema: '2.0',
+    config: { update_multi: true, enable_forward: false },
+    header: {
+      title: {
+        tag: 'plain_text',
+        content: truncate(escapeMarkdown(input.title), MAX_NOTICE_TITLE)
+      },
+      template: 'wathet'
+    },
+    body: {
+      elements: [
+        { tag: 'markdown', content: truncate(escapeMarkdown(input.text), MAX_NOTICE_TEXT) }
       ]
     }
   }

@@ -74,6 +74,7 @@ export interface AppSettings {
   loadHistory: boolean
   minimizeToTray: boolean
   desktopNotifications: boolean
+  awayMode: boolean
   terminalCopyOnSelect: boolean
   terminalRightClickPaste: boolean
   theme: AppTheme
@@ -97,6 +98,7 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   loadHistory: false,
   minimizeToTray: true,
   desktopNotifications: true,
+  awayMode: false,
   terminalCopyOnSelect: true,
   terminalRightClickPaste: true,
   theme: 'system',

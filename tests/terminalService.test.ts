@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TerminalService } from '../src/main/terminal'
+import type { ApprovalBroker, ApprovalRequestInput } from '../src/main/approvalBroker'
 import { tempDir } from './helpers'
 
 const mocks = vi.hoisted(() => ({ spawn: vi.fn(), execFile: vi.fn(), execFileSync: vi.fn() }))
@@ -182,6 +183,46 @@ it('refuses to resume a session that a scheduled task is using', async () => {
     message: '该会话正在被定时任务使用，请等待运行结束后再打开'
   })
   expect(mocks.spawn).not.toHaveBeenCalled()
+  service.dispose()
+})
+
+it('gives approval requests a longer timeout while away mode is on', async () => {
+  const cwd = await tempDir()
+  dirs.push(cwd)
+  mocks.spawn.mockImplementation(() => ({
+    pid: process.pid, onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn()
+  }))
+  const handlers = new Map<string, (event: unknown) => void>()
+  const timeouts: Array<number | undefined> = []
+  const service = new TerminalService(() => null)
+  service.setHookRelay({
+    urlFor: (ptyId) => `http://127.0.0.1:1/token/${ptyId}`,
+    register: (ptyId, handler) => handlers.set(ptyId, handler),
+    unregister: (ptyId) => handlers.delete(ptyId)
+  })
+  service.setApprovalBroker({
+    request: async (_input: ApprovalRequestInput, timeoutMs?: number) => {
+      timeouts.push(timeoutMs)
+      return null
+    },
+    cancelForPty: () => undefined
+  } as unknown as ApprovalBroker)
+  let away = false
+  service.setAwayModeSource(() => away)
+  const result = service.start({
+    cwd,
+    sessionId: '88888888-8888-4888-8888-888888888888',
+    cols: 80,
+    rows: 24,
+    mode: 'follow'
+  })
+  const hook = handlers.get(result.ptyId!)!
+  hook({ hook_event_name: 'PermissionRequest' })
+  away = true
+  hook({ hook_event_name: 'PermissionRequest' })
+  await vi.waitFor(() => expect(timeouts).toHaveLength(2))
+  expect(timeouts[0]).toBeUndefined()
+  expect(timeouts[1]).toBe(55 * 60_000)
   service.dispose()
 })
 

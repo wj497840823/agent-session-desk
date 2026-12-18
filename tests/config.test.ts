@@ -150,6 +150,15 @@ describe('ConfigStore', () => {
     })
   })
 
+  it('defaults away mode off and persists toggles', async () => {
+    const { config } = await store()
+    expect((await config.readSettings()).awayMode).toBe(false)
+    await config.updateSettings({ awayMode: true })
+    expect((await config.readSettings()).awayMode).toBe(true)
+    const settings = await config.updateSettings({ awayMode: 'yes' as never })
+    expect(settings.awayMode).toBe(false)
+  })
+
   it('defaults desktop notifications on and persists an opt-out', async () => {
     const { config } = await store()
     expect((await config.readSettings()).desktopNotifications).toBe(true)

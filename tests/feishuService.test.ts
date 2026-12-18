@@ -10,6 +10,7 @@ import {
   type StoredFeishuConfig
 } from '../src/main/feishuConfig'
 import { FeishuService } from '../src/main/feishu'
+import type { ApprovalRequest } from '../src/main/approvalBroker'
 import type {
   FeishuCardActionEvent,
   FeishuCredentials,
@@ -19,7 +20,7 @@ import type {
   FeishuTransport,
   FeishuTransportHandlers
 } from '../src/main/feishuTransport'
-import type { FeishuCard } from '../src/main/feishuCards'
+import { feishuAskUuid, type FeishuCard } from '../src/main/feishuCards'
 
 const fakeCipher: SecretCipher = {
   async available() { return true },
@@ -122,7 +123,17 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 
-async function setup(options: { now?: () => number; retryMs?: number } = {}) {
+interface SetupOptions {
+  now?: () => number
+  retryMs?: number
+  approvals?: {
+    list(): ApprovalRequest[]
+    resolve(id: string, decision: 'allow' | 'deny'): boolean
+  }
+  isAwayMode?: () => boolean
+}
+
+async function setup(options: SetupOptions = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'csm-feishu-'))
   dirs.push(dir)
   const config = new FeishuConfigStore(dir, fakeCipher)
@@ -153,6 +164,8 @@ async function setup(options: { now?: () => number; retryMs?: number } = {}) {
       if (!registerImpl) throw new Error('registerApp not stubbed')
       return registerImpl(registerOptions)
     },
+    ...(options.approvals ? { approvals: options.approvals } : {}),
+    ...(options.isAwayMode ? { isAwayMode: options.isAwayMode } : {}),
     now: options.now,
     retryMs: options.retryMs ?? 60_000,
     onChange: (status) => statuses.push(status),
@@ -176,7 +189,7 @@ async function setup(options: { now?: () => number; retryMs?: number } = {}) {
   }
 }
 
-async function connected(options: { now?: () => number; retryMs?: number } = {}) {
+async function connected(options: SetupOptions = {}) {
   const ctx = await setup(options)
   await ctx.service.initialize()
   await ctx.service.updateConfig({ enabled: true, appId: 'cli_1', appSecret: 'sec_1' })
@@ -1831,5 +1844,214 @@ describe('FeishuService QR registration', () => {
     services.push(service)
     await service.initialize()
     await expect(service.startRegister()).rejects.toThrow('未提供飞书扫码创建接口')
+  })
+})
+
+function makeApprovalRequest(overrides: Partial<ApprovalRequest> = {}): ApprovalRequest {
+  return {
+    id: 'req-1',
+    ptyId: 'pty-1',
+    sessionId: 'session-1',
+    title: '重构项目',
+    toolName: 'Bash',
+    toolInput: '{"command":"ls"}',
+    cwd: 'E:\\repo\\app',
+    createdAt: 1000,
+    expiresAt: 241000,
+    ...overrides
+  }
+}
+
+function approvalHarness() {
+  const pending: ApprovalRequest[] = []
+  const resolved: Array<{ id: string; decision: 'allow' | 'deny' }> = []
+  const provider = {
+    list: () => [...pending],
+    resolve: (id: string, decision: 'allow' | 'deny') => {
+      resolved.push({ id, decision })
+      const index = pending.findIndex((item) => item.id === id)
+      if (index < 0) return false
+      pending.splice(index, 1)
+      return true
+    }
+  }
+  return { pending, resolved, provider }
+}
+
+async function withApprovals(away = true) {
+  const harness = approvalHarness()
+  let awayMode = away
+  const ctx = await connected({
+    now: () => 1000,
+    approvals: harness.provider,
+    isAwayMode: () => awayMode
+  })
+  return {
+    ...ctx,
+    harness,
+    setAway: (value: boolean) => { awayMode = value }
+  }
+}
+
+async function withApprovalCard(options: { away?: boolean } = {}) {
+  const ctx = await withApprovals(options.away ?? true)
+  ctx.harness.pending.push(makeApprovalRequest())
+  await ctx.service.reconcile()
+  await waitFor(() => ctx.transport.sent.length === 1)
+  return ctx
+}
+
+describe('FeishuService away mode approvals', () => {
+  it('sends an approval card once with a deterministic uuid while away', async () => {
+    const ctx = await withApprovals(true)
+    ctx.harness.pending.push(makeApprovalRequest())
+    await ctx.service.reconcile()
+    await waitFor(() => ctx.transport.sent.length === 1)
+    await ctx.service.reconcile()
+    expect(ctx.transport.attempted).toHaveLength(1)
+    expect(ctx.transport.sent).toHaveLength(1)
+    expect(ctx.transport.sent[0].openId).toBe('ou_owner')
+    expect(ctx.transport.sent[0].uuid).toBe(feishuAskUuid('approval', 'req-1'))
+    const json = JSON.stringify(ctx.transport.sent[0].card)
+    expect(json).toContain('交互会话等待确认 · 重构项目')
+    expect(json).toContain('**工具**：Bash')
+    expect(json).toContain('"kind":"approval"')
+    expect(json).toContain('"decision":"allow"')
+    expect(json).toContain('"decision":"deny"')
+  })
+
+  it('does not send approval cards while away mode is off', async () => {
+    const ctx = await withApprovals(false)
+    ctx.harness.pending.push(makeApprovalRequest())
+    await ctx.service.reconcile()
+    expect(ctx.transport.attempted).toHaveLength(0)
+    expect(ctx.transport.sent).toHaveLength(0)
+  })
+
+  it('allows an owner approval and returns a resolved card', async () => {
+    const ctx = await withApprovalCard()
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, kind: 'approval', requestId: 'req-1', decision: 'allow' }
+    })
+    expect(ctx.harness.resolved).toEqual([{ id: 'req-1', decision: 'allow' }])
+    expect(response.toast).toEqual({ type: 'success', content: '已允许' })
+    expect((response.card?.header as { template: string }).template).toBe('green')
+    expect(JSON.stringify(response.card)).toContain('已允许此操作')
+    expect(JSON.stringify(response.card)).not.toContain('"tag":"button"')
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(0)
+  })
+
+  it('denies an owner approval and returns a grey resolved card', async () => {
+    const ctx = await withApprovalCard()
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, kind: 'approval', requestId: 'req-1', decision: 'deny' }
+    })
+    expect(ctx.harness.resolved).toEqual([{ id: 'req-1', decision: 'deny' }])
+    expect(response.toast).toEqual({ type: 'success', content: '已拒绝' })
+    expect((response.card?.header as { template: string }).template).toBe('grey')
+    expect(JSON.stringify(response.card)).toContain('已拒绝此操作')
+    expect(JSON.stringify(response.card)).not.toContain('"tag":"button"')
+  })
+
+  it('handles duplicate and stale approval callbacks without resolving again', async () => {
+    const ctx = await withApprovalCard()
+    await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, kind: 'approval', requestId: 'req-1', decision: 'allow' }
+    })
+    const duplicate = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, kind: 'approval', requestId: 'req-1', decision: 'deny' }
+    })
+    expect(ctx.harness.resolved).toHaveLength(1)
+    expect(duplicate.toast).toEqual({ type: 'info', content: '该审批已处理' })
+    expect((duplicate.card?.header as { template: string }).template).toBe('green')
+    expect(JSON.stringify(duplicate.card)).toContain('已允许此操作')
+
+    const unknown = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_missing',
+      actionValue: { v: 1, kind: 'approval', requestId: 'req-missing', decision: 'allow' }
+    })
+    expect(unknown.card).toBeUndefined()
+    expect(unknown.toast).toEqual({ type: 'warning', content: '该审批已处理或已失效' })
+
+    const handledCtx = await withApprovalCard()
+    handledCtx.harness.pending.length = 0
+    await handledCtx.service.reconcile()
+    expect(handledCtx.transport.updated).toHaveLength(1)
+    const stale = await handledCtx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, kind: 'approval', requestId: 'req-1', decision: 'allow' }
+    })
+    expect(stale.toast).toEqual({ type: 'info', content: '该审批已处理' })
+    expect(JSON.stringify(stale.card)).toContain('该审批已处理或已失效')
+  })
+
+  it('rejects approval callbacks from operators other than the bound owner', async () => {
+    const ctx = await withApprovalCard()
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_stranger',
+      messageId: 'om_1',
+      actionValue: { v: 1, kind: 'approval', requestId: 'req-1', decision: 'allow' }
+    })
+    expect(response.toast?.content).toContain('无权回答')
+    expect(response.card).toBeUndefined()
+    expect(ctx.harness.resolved).toHaveLength(0)
+  })
+
+  it('marks the approval card handled when the request disappears in the app', async () => {
+    const ctx = await withApprovalCard()
+    ctx.harness.pending.length = 0
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(1)
+    expect(ctx.transport.updated[0].messageId).toBe('om_1')
+    expect(JSON.stringify(ctx.transport.updated[0].card)).toContain('已在应用内处理')
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(1)
+  })
+
+  it('updates the approval card when away mode is turned off while pending', async () => {
+    const ctx = await withApprovalCard()
+    ctx.setAway(false)
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(1)
+    expect(JSON.stringify(ctx.transport.updated[0].card))
+      .toContain('离开模式已关闭，请在应用内处理')
+    expect(JSON.stringify(ctx.transport.updated[0].card)).not.toContain('"tag":"button"')
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(1)
+  })
+
+  it('does not send approval cards when Feishu is disabled', async () => {
+    const ctx = await withApprovals(true)
+    await ctx.service.updateConfig({ enabled: false })
+    ctx.harness.pending.push(makeApprovalRequest())
+    await ctx.service.reconcile()
+    expect(ctx.transport.attempted).toHaveLength(0)
+  })
+
+  it('sends away notices to the bound owner and records send errors', async () => {
+    const ctx = await connected({ now: () => 5000 })
+    await ctx.service.sendAwayNotice({ sessionId: 's-1', sessionTitle: '重构项目' })
+    expect(ctx.transport.sent).toHaveLength(1)
+    expect(ctx.transport.sent[0].openId).toBe('ou_owner')
+    expect(ctx.transport.sent[0].uuid).toBe(feishuAskUuid('notice', 's-1:5000'))
+    const json = JSON.stringify(ctx.transport.sent[0].card)
+    expect(json).toContain('交互会话等待输入')
+    expect(json).toContain('「重构项目」已完成回复，等待你的下一步输入。')
+    ctx.transport.failSends = true
+    await expect(
+      ctx.service.sendAwayNotice({ sessionId: 's-2', sessionTitle: 'x' })
+    ).resolves.toBeUndefined()
+    expect(ctx.service.status().lastError).toContain('send failed')
   })
 })

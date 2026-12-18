@@ -1,5 +1,6 @@
 import {
   List,
+  Moon,
   PanelLeftClose,
   PanelLeftOpen,
   RefreshCw,
@@ -28,6 +29,9 @@ export default function TopBar(): React.JSX.Element {
       : 0
   )
   const setSettingsOpen = useStore((state) => state.setSettingsOpen)
+  const awayMode = useStore(
+    (state) => state.snapshot?.settings.awayMode ?? false
+  )
   const leftRailCollapsed = useStore((state) => state.leftRailCollapsed)
   const toggleLeftRail = useStore((state) => state.toggleLeftRail)
   const sessionListCollapsed = useStore(
@@ -62,6 +66,20 @@ export default function TopBar(): React.JSX.Element {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [setQuery])
+
+  const toggleAwayMode = async (): Promise<void> => {
+    try {
+      await window.api.updateSettings({ awayMode: !awayMode })
+      await refreshSnapshot()
+    } catch (error) {
+      useStore.getState().showToast({
+        kind: 'error',
+        message: `切换离开模式失败：${
+          error instanceof Error ? error.message : String(error)
+        }`
+      })
+    }
+  }
 
   return (
     <header className="topbar">
@@ -108,6 +126,19 @@ export default function TopBar(): React.JSX.Element {
         )}
       </div>
       <div className="topbar-meta">
+        <button
+          className={`approval-chip away-toggle ${awayMode ? 'active' : ''}`}
+          onClick={() => void toggleAwayMode()}
+          title={
+            awayMode
+              ? '离开模式已开启：交互会话的权限确认和回复完成通知会发到已绑定的飞书；点击关闭'
+              : '离开模式已关闭：点击开启后，交互会话的权限确认和回复完成通知会发到已绑定的飞书'
+          }
+          aria-pressed={awayMode}
+        >
+          <Moon size={13} />
+          离开模式
+        </button>
         {inbox.length > 0 && (
           <button
             className={`approval-chip ${approvalPanelOpen ? 'active' : ''}`}

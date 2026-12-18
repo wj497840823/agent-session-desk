@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  buildApprovalCard,
+  buildApprovalResolvedCard,
   buildAskCard,
+  buildNoticeCard,
   buildResolvedCard,
   buildTestCard,
   buildTestDoneCard,
@@ -11,6 +14,7 @@ import {
   parseTextSubmitName,
   textSubmitButtonName,
   truncate,
+  type FeishuApprovalCardInput,
   type FeishuAskCardInput
 } from '../src/main/feishuCards'
 
@@ -304,5 +308,178 @@ describe('feishuCards', () => {
     }
     expect(button.behaviors[0].type).toBe('callback')
     expect(parseCardAction(button.behaviors[0].value)).toEqual({ kind: 'test' })
+  })
+})
+
+const approvalInput: FeishuApprovalCardInput = {
+  requestId: 'req-1',
+  sessionTitle: '重构项目',
+  toolName: 'Bash',
+  toolInput: '{"command":"rm -rf tmp"}',
+  cwd: 'E:\\repo\\app',
+  createdAt: new Date(2026, 11, 18, 9, 5).getTime()
+}
+
+describe('feishu approval cards', () => {
+  it('builds an approval card with metadata, tool input and allow/deny buttons', () => {
+    const card = buildApprovalCard(approvalInput)
+    expect(card.schema).toBe('2.0')
+    expect(card.config).toEqual({ update_multi: true, enable_forward: false })
+    const header = card.header as {
+      title: { content: string }
+      subtitle: { content: string }
+      template: string
+    }
+    expect(header.title.content).toBe('交互会话等待确认 · 重构项目')
+    expect(header.subtitle.content).toBe('来源：交互会话')
+    expect(header.template).toBe('orange')
+    const elements = (card.body as { elements: Array<Record<string, unknown>> }).elements
+    const meta = String((elements[0] as { content: string }).content)
+    expect(meta).toBe(
+      '**工具**：Bash\n**目录**：E:&#92;repo&#92;app\n**时间**：2026-12-18 09:05'
+    )
+    const inputDiv = elements[1] as { tag: string; text: { tag: string; content: string } }
+    expect(inputDiv.tag).toBe('div')
+    expect(inputDiv.text).toEqual({
+      tag: 'plain_text',
+      content: '{"command":"rm -rf tmp"}'
+    })
+    const buttons = elements.filter((item) => item.tag === 'button') as Array<{
+      text: { content: string }
+      type: string
+      behaviors: Array<{ type: string; value: unknown }>
+    }>
+    expect(buttons).toHaveLength(2)
+    expect(buttons[0].text.content).toBe('允许')
+    expect(buttons[0].type).toBe('primary')
+    expect(buttons[0].behaviors[0]).toEqual({
+      type: 'callback',
+      value: { v: 1, kind: 'approval', requestId: 'req-1', decision: 'allow' }
+    })
+    expect(buttons[1].text.content).toBe('拒绝')
+    expect(buttons[1].type).toBe('default')
+    expect(buttons[1].behaviors[0]).toEqual({
+      type: 'callback',
+      value: { v: 1, kind: 'approval', requestId: 'req-1', decision: 'deny' }
+    })
+    expect(String((elements[4] as { content: string }).content))
+      .toBe('离开模式已开启 · 仅绑定接收人可操作。')
+  })
+
+  it('uses fallbacks for missing cwd and tool input and truncates long values', () => {
+    const empty = buildApprovalCard({
+      ...approvalInput,
+      cwd: undefined,
+      toolInput: ''
+    })
+    const emptyElements = (empty.body as { elements: Array<Record<string, unknown>> }).elements
+    expect(String((emptyElements[0] as { content: string }).content)).toContain('**目录**：（未知）')
+    expect((emptyElements[1] as { text: { content: string } }).text.content).toBe('（无参数）')
+
+    const long = buildApprovalCard({
+      ...approvalInput,
+      sessionTitle: '题'.repeat(300),
+      toolName: '工'.repeat(200),
+      cwd: 'c'.repeat(500),
+      toolInput: '参'.repeat(2000)
+    })
+    const header = long.header as { title: { content: string } }
+    expect(Array.from(header.title.content)).toHaveLength(
+      Array.from('交互会话等待确认 · ').length + 150
+    )
+    const elements = (long.body as { elements: Array<Record<string, unknown>> }).elements
+    const meta = String((elements[0] as { content: string }).content)
+    expect(meta).toContain(truncate('工'.repeat(200), 120))
+    expect(meta).toContain(truncate('c'.repeat(500), 300))
+    expect(Array.from((elements[1] as { text: { content: string } }).text.content))
+      .toHaveLength(1500)
+  })
+
+  it('parses approval action values and rejects malformed ones', () => {
+    expect(parseCardAction({
+      v: 1,
+      kind: 'approval',
+      requestId: 'req-1',
+      decision: 'allow'
+    })).toEqual({ kind: 'approval', requestId: 'req-1', decision: 'allow' })
+    expect(parseCardAction({
+      v: 1,
+      kind: 'approval',
+      requestId: 'req-1',
+      decision: 'deny'
+    })).toEqual({ kind: 'approval', requestId: 'req-1', decision: 'deny' })
+    expect(parseCardAction({ kind: 'approval', requestId: '', decision: 'allow' })).toBeNull()
+    expect(parseCardAction({ kind: 'approval', requestId: 'r'.repeat(101), decision: 'allow' })).toBeNull()
+    expect(parseCardAction({ kind: 'approval', requestId: 42, decision: 'allow' })).toBeNull()
+    expect(parseCardAction({ kind: 'approval', requestId: 'req-1', decision: 'maybe' })).toBeNull()
+    expect(parseCardAction({ kind: 'approval', requestId: 'req-1' })).toBeNull()
+    expect(parseCardAction({ v: 1, kind: 'approval', requestId: 'r'.repeat(100), decision: 'deny' }))
+      .toEqual({ kind: 'approval', requestId: 'r'.repeat(100), decision: 'deny' })
+  })
+
+  it('builds resolved approval cards for every outcome without buttons', () => {
+    const outcomes = [
+      ['allowed', '已允许此操作', 'green'],
+      ['denied', '已拒绝此操作', 'grey'],
+      ['handled', '已在应用内处理', 'grey'],
+      ['stale', '该审批已处理或已失效', 'grey'],
+      ['away-off', '离开模式已关闭，请在应用内处理', 'grey'],
+      ['expired', '审批已超时失效', 'grey']
+    ] as const
+    for (const [outcome, message, template] of outcomes) {
+      const card = buildApprovalResolvedCard(approvalInput, outcome)
+      expect(card.schema).toBe('2.0')
+      const header = card.header as {
+        title: { content: string }
+        subtitle: { content: string }
+        template: string
+      }
+      expect(header.title.content).toBe('交互会话等待确认 · 重构项目')
+      expect(header.subtitle.content).toBe('来源：交互会话')
+      expect(header.template).toBe(template)
+      const json = JSON.stringify(card)
+      expect(json).toContain(message)
+      expect(json).not.toContain('"tag":"button"')
+      const elements = (card.body as { elements: Array<Record<string, unknown>> }).elements
+      expect(elements).toHaveLength(3)
+      expect(String((elements[0] as { content: string }).content)).toContain('**工具**：Bash')
+      expect((elements[1] as { text: { content: string } }).text.content)
+        .toBe('{"command":"rm -rf tmp"}')
+      expect(String((elements[2] as { content: string }).content)).toBe(`**${message}**`)
+    }
+  })
+
+  it('builds a notice card with escaped and truncated title and text', () => {
+    const card = buildNoticeCard({
+      title: '交互会话等待输入',
+      text: '「重构项目」已完成回复，等待你的下一步输入。'
+    })
+    expect(card.schema).toBe('2.0')
+    expect(card.config).toEqual({ update_multi: true, enable_forward: false })
+    const header = card.header as { title: { content: string }; template: string }
+    expect(header.title.content).toBe('交互会话等待输入')
+    expect(header.template).toBe('wathet')
+    const elements = (card.body as { elements: Array<Record<string, unknown>> }).elements
+    expect(elements).toHaveLength(1)
+    expect(String((elements[0] as { content: string }).content))
+      .toBe('「重构项目」已完成回复，等待你的下一步输入。')
+
+    const tricky = buildNoticeCard({
+      title: '# 标题 *&*',
+      text: '**保留** `代码`'
+    })
+    expect((tricky.header as { title: { content: string } }).title.content)
+      .toBe('&#35; 标题 &#42;&#38;&#42;')
+    expect(String((tricky.body as { elements: Array<{ content: string }> }).elements[0].content))
+      .toBe('&#42;&#42;保留&#42;&#42; &#96;代码&#96;')
+
+    const long = buildNoticeCard({
+      title: '标'.repeat(300),
+      text: '文'.repeat(2000)
+    })
+    expect(Array.from((long.header as { title: { content: string } }).title.content))
+      .toHaveLength(200)
+    expect(Array.from(String((long.body as { elements: Array<{ content: string }> }).elements[0].content)))
+      .toHaveLength(1000)
   })
 })

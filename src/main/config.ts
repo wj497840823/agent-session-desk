@@ -110,6 +110,10 @@ function normalizeSettings(raw: Partial<AppSettings> | undefined): AppSettings {
       typeof settings.desktopNotifications === 'boolean'
         ? settings.desktopNotifications
         : DEFAULT_APP_SETTINGS.desktopNotifications,
+    awayMode:
+      typeof settings.awayMode === 'boolean'
+        ? settings.awayMode
+        : DEFAULT_APP_SETTINGS.awayMode,
     terminalCopyOnSelect:
       typeof settings.terminalCopyOnSelect === 'boolean'
         ? settings.terminalCopyOnSelect

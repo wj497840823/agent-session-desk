@@ -2956,6 +2956,22 @@
 .approval-chip.active {
   background: color-mix(in srgb, var(--warning) 18%, transparent);
 }
+.away-toggle {
+  border-color: var(--border);
+  background: var(--panel-2);
+  color: var(--muted);
+  font-weight: 500;
+}
+.away-toggle:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  color: var(--text);
+}
+.away-toggle.active,
+.away-toggle.active:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
 .approval-panel {
   width: min(560px, 44vw);
 }

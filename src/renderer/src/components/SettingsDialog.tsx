@@ -569,6 +569,20 @@ export default function SettingsDialog(): React.JSX.Element | null {
         <label className="settings-check">
           <input
             type="checkbox"
+            checked={draft.awayMode}
+            onChange={(event) => update('awayMode', event.target.checked)}
+          />
+          <span>
+            <strong>离开模式（飞书接管交互审批）</strong>
+            <small>
+              开启后，交互式会话的权限确认与回复完成通知会发到已绑定的飞书；关闭时保持原有应用内提示。
+            </small>
+          </span>
+        </label>
+
+        <label className="settings-check">
+          <input
+            type="checkbox"
             checked={draft.localApiEnabled}
             onChange={(event) =>
               update('localApiEnabled', event.target.checked)

@@ -6,17 +6,23 @@ import type {
   ScheduledTask
 } from '@shared/types'
 import {
+  buildApprovalCard,
+  buildApprovalResolvedCard,
   buildAskCard,
+  buildNoticeCard,
   buildResolvedCard,
   buildTestCard,
   buildTestDoneCard,
   feishuAskUuid,
   parseCardAction,
   parseTextSubmitName,
+  type FeishuApprovalCardInput,
+  type FeishuApprovalOutcome,
   type FeishuAskCardInput,
   type FeishuCardAction,
   type FeishuCardOutcome
 } from './feishuCards'
+import type { ApprovalRequest } from './approvalBroker'
 import {
   defaultFeishuConfig,
   pruneCards,
@@ -43,11 +49,37 @@ export interface FeishuServiceOptions {
   tasks: FeishuTaskSource
   transport: FeishuTransport
   registerApp?: (options: FeishuRegistrationOptions) => Promise<FeishuRegistrationResult>
+  approvals?: {
+    list(): ApprovalRequest[]
+    resolve(id: string, decision: 'allow' | 'deny'): boolean
+  }
+  isAwayMode?: () => boolean
   now?: () => number
   retryMs?: number
   onChange?: (status: FeishuStatus) => void
   onQrChange?: (info: FeishuQrInfo) => void
 }
+
+function approvalCardInput(request: ApprovalRequest): FeishuApprovalCardInput {
+  return {
+    requestId: request.id,
+    sessionTitle: request.title,
+    toolName: request.toolName,
+    toolInput: request.toolInput,
+    ...(request.cwd ? { cwd: request.cwd } : {}),
+    createdAt: request.createdAt
+  }
+}
+
+interface ApprovalCardEntry {
+  input: FeishuApprovalCardInput
+  messageId: string
+  state: 'sent' | 'answered' | 'closed'
+  answer?: 'allow' | 'deny'
+  sentAt: number
+}
+
+const MAX_APPROVAL_CARDS = 200
 
 function askCardInputFromTask(task: ScheduledTask): FeishuAskCardInput | null {
   const ask = task.pendingAsk
@@ -93,6 +125,11 @@ export class FeishuService {
   private readonly tasks: FeishuTaskSource
   private readonly transport: FeishuTransport
   private readonly registerApp?: (options: FeishuRegistrationOptions) => Promise<FeishuRegistrationResult>
+  private readonly approvals?: {
+    list(): ApprovalRequest[]
+    resolve(id: string, decision: 'allow' | 'deny'): boolean
+  }
+  private readonly isAwayMode?: () => boolean
   private readonly now: () => number
   private readonly retryMs: number
   private readonly onChange?: (status: FeishuStatus) => void
@@ -111,6 +148,7 @@ export class FeishuService {
   private sending = new Set<string>()
   private updateFailures = new Map<string, number>()
   private staleRetries = new Map<string, { input: FeishuAskCardInput; failures: number }>()
+  private approvalCards = new Map<string, ApprovalCardEntry>()
   private saveQueue: Promise<void> = Promise.resolve()
   private configQueue: Promise<void> = Promise.resolve()
   private retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -125,6 +163,8 @@ export class FeishuService {
     this.tasks = options.tasks
     this.transport = options.transport
     this.registerApp = options.registerApp
+    this.approvals = options.approvals
+    this.isAwayMode = options.isAwayMode
     this.now = options.now ?? Date.now
     this.retryMs = options.retryMs ?? 30_000
     this.onChange = options.onChange
@@ -258,6 +298,25 @@ export class FeishuService {
       void this.reconcile()
     })
     return this.status()
+  }
+
+  async sendAwayNotice(input: { sessionId: string; sessionTitle: string; text?: string }): Promise<void> {
+    const owner = this.stored.ownerOpenId
+    if (!this.stored.enabled || !this.secret || !this.connected || !owner) return
+    try {
+      await this.transport.sendCard({
+        openId: owner,
+        card: buildNoticeCard({
+          title: '交互会话等待输入',
+          text: input.text ?? `「${input.sessionTitle}」已完成回复，等待你的下一步输入。`
+        }),
+        uuid: feishuAskUuid('notice', `${input.sessionId}:${this.now()}`)
+      })
+    } catch (error) {
+      this.lastError = this.describeError(error)
+      this.touch()
+      this.emitStatus()
+    }
   }
 
   async sendTest(): Promise<ActionResult> {
@@ -864,8 +923,84 @@ export class FeishuService {
       }
     }
 
+    if (await this.reconcileApprovals(now, owner, retryActive)) needsRetry = true
     if (needsRetry) this.scheduleRetry()
     else this.clearRetry()
+  }
+
+  private async reconcileApprovals(now: number, owner: string, retryActive: boolean): Promise<boolean> {
+    if (!this.approvals) return false
+    const away = this.isAwayMode?.() ?? false
+    const pending = this.approvals.list()
+    const pendingIds = new Set(pending.map((request) => request.id))
+    let needsRetry = false
+
+    for (const request of pending) {
+      if (!away || this.approvalCards.has(request.id)) continue
+      if (!this.stored.enabled || !this.secret || !this.connected || !owner) continue
+      const input = approvalCardInput(request)
+      try {
+        const sent = await this.transport.sendCard({
+          openId: owner,
+          card: buildApprovalCard(input),
+          uuid: feishuAskUuid('approval', request.id)
+        })
+        this.approvalCards.set(request.id, {
+          input,
+          messageId: sent.messageId,
+          state: 'sent',
+          sentAt: now
+        })
+        this.lastError = undefined
+        this.touch()
+        this.emitStatus()
+      } catch (error) {
+        this.lastError = this.describeError(error)
+        this.touch()
+        this.emitStatus()
+        needsRetry = true
+      }
+    }
+
+    for (const [requestId, entry] of Array.from(this.approvalCards.entries())) {
+      if (entry.state !== 'sent') continue
+      const stillPending = pendingIds.has(requestId)
+      if (stillPending && away) continue
+      const outcome: FeishuApprovalOutcome =
+        stillPending ? 'away-off' : 'handled'
+      if (!this.connected) {
+        if (retryActive) needsRetry = true
+        continue
+      }
+      try {
+        await this.transport.updateCard({
+          messageId: entry.messageId,
+          card: buildApprovalResolvedCard(entry.input, outcome)
+        })
+        entry.state = 'closed'
+        this.touch()
+        this.emitStatus()
+      } catch (error) {
+        this.lastError = this.describeError(error)
+        this.touch()
+        this.emitStatus()
+        needsRetry = true
+      }
+    }
+
+    this.pruneApprovalCards()
+    return needsRetry
+  }
+
+  private pruneApprovalCards(): void {
+    if (this.approvalCards.size <= MAX_APPROVAL_CARDS) return
+    const removable = Array.from(this.approvalCards.entries())
+      .filter(([, entry]) => entry.state !== 'sent')
+      .sort((a, b) => a[1].sentAt - b[1].sentAt)
+    while (this.approvalCards.size > MAX_APPROVAL_CARDS && removable.length > 0) {
+      const [requestId] = removable.shift()!
+      this.approvalCards.delete(requestId)
+    }
   }
 
   private async updateStaleCard(
@@ -927,6 +1062,9 @@ export class FeishuService {
         return { toast: { type: 'warning', content: '无权回答此问题' } }
       }
       const parsedValue = parseCardAction(event.actionValue)
+      if (parsedValue?.kind === 'approval') {
+        return this.handleApprovalAction(parsedValue)
+      }
       if (parsedValue?.kind === 'test') {
         return { card: buildTestDoneCard(), toast: { type: 'success', content: '链路正常' } }
       }
@@ -1011,6 +1149,54 @@ export class FeishuService {
       this.touch()
       this.emitStatus()
       return { toast: { type: 'error', content: '处理失败，请稍后重试' } }
+    }
+  }
+
+  private handleApprovalAction(
+    action: Extract<FeishuCardAction, { kind: 'approval' }>
+  ): FeishuCardResponse {
+    const request = this.approvals?.list().find((item) => item.id === action.requestId)
+    const entry = this.approvalCards.get(action.requestId)
+    if (!request) {
+      if (entry) {
+        const outcome: FeishuApprovalOutcome =
+          entry.state === 'answered' && entry.answer
+            ? entry.answer === 'allow' ? 'allowed' : 'denied'
+            : 'stale'
+        return {
+          card: buildApprovalResolvedCard(entry.input, outcome),
+          toast: { type: 'info', content: '该审批已处理' }
+        }
+      }
+      return { toast: { type: 'warning', content: '该审批已处理或已失效' } }
+    }
+    const input = entry?.input ?? approvalCardInput(request)
+    const previous = entry ? { ...entry } : null
+    this.approvalCards.set(action.requestId, {
+      input,
+      messageId: entry?.messageId ?? '',
+      state: 'answered',
+      answer: action.decision,
+      sentAt: entry?.sentAt ?? this.now()
+    })
+    const resolved = this.approvals?.resolve(action.requestId, action.decision) ?? false
+    if (!resolved) {
+      if (previous) this.approvalCards.set(action.requestId, previous)
+      else this.approvalCards.delete(action.requestId)
+      return { toast: { type: 'warning', content: '该审批已处理或已失效' } }
+    }
+    this.touch()
+    this.emitStatus()
+    this.pruneApprovalCards()
+    return {
+      card: buildApprovalResolvedCard(
+        input,
+        action.decision === 'allow' ? 'allowed' : 'denied'
+      ),
+      toast: {
+        type: 'success',
+        content: action.decision === 'allow' ? '已允许' : '已拒绝'
+      }
     }
   }
 

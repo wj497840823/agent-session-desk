@@ -13,7 +13,7 @@ const HOOK_EVENTS = [
 
 // PermissionRequest keeps the HTTP request open while the user decides. The
 // relay always answers before this deadline with either a decision or `{}`.
-export const APPROVAL_HOOK_TIMEOUT_SECONDS = 300
+export const APPROVAL_HOOK_TIMEOUT_SECONDS = 3600
 
 export function hookEventName(event: unknown): string | null {
   if (!event || typeof event !== 'object') return null
