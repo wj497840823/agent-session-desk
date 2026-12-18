@@ -713,12 +713,15 @@ export class ScheduledTaskService {
     delete task.pausedUntil
     delete task.pauseReason
     task.updatedAt = this.now()
-    await this.save()
-    this.emitChange()
-    void this.startRun(task, true, false, {
+    // Mark the task as starting before awaiting save so a scheduler tick
+    // cannot recompute nextRun from the failed run in between.
+    const started = this.startRun(task, true, false, {
       ...(sessionId ? { sessionId } : {}),
       attempt: retry.attempt
-    }).catch(() => undefined)
+    })
+    await this.save()
+    this.emitChange()
+    void started.catch(() => undefined)
     return { ok: true, message: '已开始重试' }
   }
 

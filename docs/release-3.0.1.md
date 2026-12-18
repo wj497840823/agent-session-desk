@@ -6,6 +6,7 @@
 
 - Hermes 会话读取兼容旧版 `state.db` schema：先通过 `PRAGMA table_info` 探测 `sessions` / `messages` 实际列，动态拼装查询；缺少 `cwd`、`title`、`started_at`、`message_count`、`role`、`timestamp` 等列时自动降级（`cwd` 回退用户主目录、消息数改用计数子查询、预览省略角色/时间排序），不再因单列缺失导致会话列表为空或预览失败。
 - Hermes 读取设置 SQLite `busy_timeout = 3000`，降低 Hermes 正在写入时的读取失败概率；读取异常时输出 `[hermes] ...失败 (dbPath): message` 日志便于排查。
+- 修复定时任务手动重试（`retryNow`）的调度竞态：启动前先标记任务为进行中，避免保存期间的调度 tick 按旧的失败运行重算 `nextRun`，确保重试成功后按本次运行时间恢复固定间隔。
 - 修复定时任务收件箱测试 `shows a final failure after retries are exhausted` 的等待竞态：等待任务完全结束（`running === false`）后再断言收件箱，修复 Windows CI 偶发失败。
 
 ## 下载
