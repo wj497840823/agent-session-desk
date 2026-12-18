@@ -33,10 +33,22 @@ const MAX_PROJECT = 120
 const MAX_ANSWER_PREVIEW = 500
 const TEXT_SUBMIT_PREFIX = 'feishu_text_submit__'
 const TEXT_SUBMIT_RE = /^feishu_text_submit__([A-Za-z0-9-]{1,80})__([A-Za-z0-9-]{1,80})$/
+const MARKDOWN_ESCAPE_RE = /[\\`*_{}\[\]()<>#+\-.!|~]/g
+
+function sliceChars(value: string, max: number): string {
+  const chars = Array.from(value)
+  if (chars.length <= max) return value
+  return chars.slice(0, Math.max(0, max)).join('')
+}
 
 export function truncate(value: string, max: number): string {
-  if (value.length <= max) return value
-  return `${value.slice(0, Math.max(0, max - 1))}…`
+  if (max <= 0) return ''
+  if (Array.from(value).length <= max) return value
+  return `${sliceChars(value, max - 1)}…`
+}
+
+export function escapeMarkdown(value: string): string {
+  return value.replace(MARKDOWN_ESCAPE_RE, (char) => `\\${char}`)
 }
 
 function pad(value: number): string {
@@ -54,12 +66,12 @@ function projectLabel(projectPath: string): string {
 }
 
 function textLimit(value: string): string {
-  if (value.length <= MAX_CARD_TEXT) return value
-  return `${value.slice(0, MAX_CARD_TEXT)}\n\n（内容已截断，完整内容请在应用中查看）`
+  if (Array.from(value).length <= MAX_CARD_TEXT) return value
+  return `${sliceChars(value, MAX_CARD_TEXT)}\n\n（内容已截断，完整内容请在应用中查看）`
 }
 
 function metaLine(input: Pick<FeishuAskCardInput, 'taskName' | 'projectPath' | 'askedAt'>): string {
-  return `**任务**：${input.taskName}\n**项目**：${projectLabel(input.projectPath)}\n**时间**：${formatFeishuTime(input.askedAt)}`
+  return `**任务**：${escapeMarkdown(input.taskName)}\n**项目**：${escapeMarkdown(projectLabel(input.projectPath))}\n**时间**：${formatFeishuTime(input.askedAt)}`
 }
 
 export function textSubmitButtonName(taskId: string, runId: string): string {
@@ -152,7 +164,10 @@ export function buildAskCard(input: FeishuAskCardInput): FeishuCard {
         { tag: 'markdown', content: metaLine(input) },
         ...optionElements,
         form,
-        { tag: 'markdown', content: '点选项直接回答；输入文字后点“提交文字”。' }
+        {
+          tag: 'markdown',
+          content: options.length > 0 ? '点选项直接回答；输入文字后点“提交文字”。' : '输入回答后点“提交文字”。'
+        }
       ]
     }
   }
@@ -161,9 +176,9 @@ export function buildAskCard(input: FeishuAskCardInput): FeishuCard {
 function outcomeMessage(outcome: FeishuCardOutcome): string {
   switch (outcome.kind) {
     case 'choice':
-      return `你选择了「${truncate(outcome.label, MAX_OPTION)}」`
+      return `你选择了「${escapeMarkdown(truncate(outcome.label, MAX_OPTION))}」`
     case 'text':
-      return `已提交回答：${truncate(outcome.text, MAX_ANSWER_PREVIEW)}`
+      return `已提交回答：${escapeMarkdown(truncate(outcome.text, MAX_ANSWER_PREVIEW))}`
     case 'handled':
       return '已在应用内处理（回答或忽略）'
     case 'deleted':
