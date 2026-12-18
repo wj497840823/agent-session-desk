@@ -1,0 +1,513 @@
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { ActionResult, FeishuStatus, ScheduledTask } from '@shared/types'
+import { FeishuConfigStore, type SecretCipher } from '../src/main/feishuConfig'
+import { FeishuService } from '../src/main/feishu'
+import type {
+  FeishuCardActionEvent,
+  FeishuCredentials,
+  FeishuIncomingMessage,
+  FeishuRegistrationOptions,
+  FeishuRegistrationResult,
+  FeishuTransport,
+  FeishuTransportHandlers
+} from '../src/main/feishuTransport'
+import type { FeishuCard } from '../src/main/feishuCards'
+
+const fakeCipher: SecretCipher = {
+  async available() { return true },
+  async encrypt(plain) { return Buffer.from(`enc:${plain}`).toString('base64') },
+  async decrypt(encoded) {
+    const value = Buffer.from(encoded, 'base64').toString('utf8')
+    if (!value.startsWith('enc:')) throw new Error('corrupt')
+    return value.slice(4)
+  }
+}
+
+class FakeTransport implements FeishuTransport {
+  handlers: FeishuTransportHandlers | null = null
+  sent: Array<{ openId: string; card: FeishuCard; uuid: string }> = []
+  updated: Array<{ messageId: string; card: FeishuCard }> = []
+  replies: Array<{ messageId: string; text: string }> = []
+  starts = 0
+  failSends = false
+  failUpdates = false
+  nextMessageId = 1
+
+  async start(_credentials: FeishuCredentials, handlers: FeishuTransportHandlers): Promise<void> {
+    this.starts += 1
+    this.handlers = handlers
+    handlers.onStatus({ state: 'connected' })
+  }
+  async stop(): Promise<void> { this.handlers = null }
+  async sendCard(input: { openId: string; card: FeishuCard; uuid: string }) {
+    if (this.failSends) throw new Error('send failed')
+    this.sent.push(input)
+    return { messageId: `om_${this.nextMessageId++}` }
+  }
+  async updateCard(input: { messageId: string; card: FeishuCard }) {
+    if (this.failUpdates) throw new Error('update failed')
+    this.updated.push(input)
+  }
+  async replyText(input: { messageId: string; text: string }) { this.replies.push(input) }
+  message(message: FeishuIncomingMessage) { return this.handlers?.onMessage(message) }
+  action(event: FeishuCardActionEvent) {
+    if (!this.handlers) throw new Error('transport not started')
+    return this.handlers.onCardAction(event)
+  }
+  status(state: 'connecting' | 'connected' | 'disconnected', error?: string) {
+    this.handlers?.onStatus({ state, error })
+  }
+}
+
+function makeTask(overrides: Partial<ScheduledTask> = {}): ScheduledTask {
+  return {
+    id: 'task-1',
+    name: '每日检查',
+    enabled: true,
+    projectPath: 'E:\\repo\\app',
+    type: 'claude',
+    prompt: 'check',
+    permissionMode: 'plan',
+    schedule: { kind: 'interval', minutes: 60 },
+    createdAt: 0,
+    updatedAt: 0,
+    ...overrides
+  }
+}
+
+const PENDING = {
+  runId: 'run-1',
+  sessionId: 'session-1',
+  title: '选哪个',
+  text: '请选择一个方案',
+  options: ['方案 A', '推荐 方案 B'],
+  askedAt: 1000
+}
+
+const dirs: string[] = []
+const services: FeishuService[] = []
+
+afterEach(async () => {
+  for (const service of services.splice(0)) await service.dispose()
+  for (const dir of dirs.splice(0)) await rm(dir, { recursive: true, force: true })
+})
+
+async function setup(options: { now?: () => number; retryMs?: number } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'csm-feishu-'))
+  dirs.push(dir)
+  const config = new FeishuConfigStore(dir, fakeCipher)
+  const transport = new FakeTransport()
+  const tasks: ScheduledTask[] = []
+  const calls: Array<{ id: string; answer: { choice?: number; text?: string } }> = []
+  let answerResult: ActionResult = { ok: true }
+  let registerImpl: ((options: FeishuRegistrationOptions) => Promise<FeishuRegistrationResult>) | null = null
+  const source = {
+    list: () => tasks,
+    answerAsk: async (id: string, answer: { choice?: number; text?: string }) => {
+      calls.push({ id, answer })
+      if (!answerResult.ok) return answerResult
+      const task = tasks.find((item) => item.id === id)
+      if (task) delete task.pendingAsk
+      return answerResult
+    }
+  }
+  const statuses: FeishuStatus[] = []
+  const qr: Array<{ state: string; url?: string; message?: string }> = []
+  const service = new FeishuService({
+    config,
+    tasks: source,
+    transport,
+    registerApp: (registerOptions) => {
+      if (!registerImpl) throw new Error('registerApp not stubbed')
+      return registerImpl(registerOptions)
+    },
+    now: options.now,
+    retryMs: options.retryMs ?? 60_000,
+    onChange: (status) => statuses.push(status),
+    onQrChange: (info) => qr.push(info)
+  })
+  services.push(service)
+  return {
+    dir,
+    config,
+    transport,
+    tasks,
+    calls,
+    statuses,
+    qr,
+    service,
+    setAnswerResult: (result: ActionResult) => { answerResult = result },
+    setRegister: (fn: (options: FeishuRegistrationOptions) => Promise<FeishuRegistrationResult>) => {
+      registerImpl = fn
+    }
+  }
+}
+
+async function connected(options: { now?: () => number; retryMs?: number } = {}) {
+  const ctx = await setup(options)
+  await ctx.service.initialize()
+  await ctx.service.updateConfig({ enabled: true, appId: 'cli_1', appSecret: 'sec_1' })
+  await ctx.transport.message({
+    chatType: 'p2p',
+    senderOpenId: 'ou_owner',
+    senderIsUser: true,
+    messageId: 'm_bind',
+    chatId: 'c_1',
+    text: 'hi'
+  })
+  return ctx
+}
+
+describe('FeishuService core', () => {
+  it('saves credentials encrypted and starts the long connection', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    expect(ctx.service.status().enabled).toBe(false)
+    const status = await ctx.service.updateConfig({ enabled: true, appId: 'cli_1', appSecret: 'sec_1' })
+    expect(status.enabled).toBe(true)
+    expect(status.configured).toBe(true)
+    expect(status.hasSecret).toBe(true)
+    expect(status.connected).toBe(true)
+    expect(status.askRoutingActive).toBe(true)
+    const stored = await ctx.config.read()
+    expect(stored.secret).not.toContain('sec_1')
+    expect(ctx.transport.starts).toBe(1)
+    await ctx.service.updateConfig({ enabled: false })
+    expect(ctx.service.status().askRoutingActive).toBe(false)
+    expect(ctx.transport.handlers).toBeNull()
+  })
+
+  it('keeps the stored secret when appSecret is omitted or empty', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    await ctx.service.updateConfig({ enabled: true, appId: 'cli_1', appSecret: 'sec_1' })
+    await ctx.service.updateConfig({ appId: 'cli_2', appSecret: '' })
+    const stored = await ctx.config.read()
+    expect(stored.secret).not.toBe('')
+    expect(stored.appId).toBe('cli_2')
+    expect(ctx.service.status().configured).toBe(true)
+  })
+
+  it('binds the owner from the first private user message and ignores others', async () => {
+    const ctx = await connected()
+    expect(ctx.service.status().ownerOpenId).toBe('ou_owner')
+    expect(ctx.transport.replies[0]?.text).toContain('绑定成功')
+
+    await ctx.transport.message({
+      chatType: 'group',
+      senderOpenId: 'ou_other',
+      senderIsUser: true,
+      messageId: 'm_group',
+      chatId: 'g_1',
+      text: 'hi'
+    })
+    await ctx.transport.message({
+      chatType: 'p2p',
+      senderOpenId: 'ou_other',
+      senderIsUser: true,
+      messageId: 'm_other',
+      chatId: 'c_2',
+      text: 'hi'
+    })
+    expect(ctx.service.status().ownerOpenId).toBe('ou_owner')
+    expect(ctx.transport.replies).toHaveLength(1)
+
+    await ctx.transport.message({
+      chatType: 'p2p',
+      senderOpenId: 'ou_owner',
+      senderIsUser: true,
+      messageId: 'm_owner',
+      chatId: 'c_1',
+      text: 'hello'
+    })
+    expect(ctx.transport.replies.at(-1)?.text).toContain('请在决策卡片上选择或填写回答')
+  })
+
+  it('does not bind when the first private message comes from a bot', async () => {
+    const ctx = await connected()
+    await ctx.service.resetBinding()
+    await ctx.transport.message({
+      chatType: 'p2p',
+      senderOpenId: 'ou_bot',
+      senderIsUser: false,
+      messageId: 'm_bot',
+      chatId: 'c_bot',
+      text: 'hi'
+    })
+    expect(ctx.service.status().ownerBound).toBe(false)
+  })
+
+  it('sends one card per pending ask and dedupes repeated reconciles', async () => {
+    const ctx = await connected()
+    ctx.tasks.push(makeTask({ pendingAsk: { ...PENDING } }))
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(1)
+    expect(ctx.transport.sent[0].openId).toBe('ou_owner')
+    expect(ctx.transport.sent[0].card).toBeTruthy()
+    expect(JSON.stringify(ctx.transport.sent[0].card)).toContain('选哪个')
+    expect(ctx.transport.sent[0].uuid).toMatch(/^[0-9a-f]{40}$/)
+    const stored = await ctx.config.read()
+    expect(stored.cards['task-1'].state).toBe('sent')
+    expect(stored.cards['task-1'].ask?.title).toBe('选哪个')
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(1)
+  })
+
+  it('keeps the pending ask while disconnected and sends after reconnect', async () => {
+    const ctx = await connected()
+    ctx.transport.status('disconnected', 'network down')
+    ctx.tasks.push(makeTask({ pendingAsk: { ...PENDING } }))
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(0)
+    expect(ctx.service.status().connected).toBe(false)
+    ctx.transport.status('connected')
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(1)
+  })
+
+  it('reports connecting instead of connected while reconnecting', async () => {
+    const ctx = await connected()
+    expect(ctx.service.status().connected).toBe(true)
+    expect(ctx.service.status().connecting).toBe(false)
+    ctx.transport.status('connecting')
+    expect(ctx.service.status().connected).toBe(false)
+    expect(ctx.service.status().connecting).toBe(true)
+    ctx.transport.status('connected')
+    expect(ctx.service.status().connected).toBe(true)
+    expect(ctx.service.status().connecting).toBe(false)
+  })
+
+  it('retries a failed send after the retry interval', async () => {
+    let now = 10_000
+    const ctx = await connected({ now: () => now, retryMs: 1_000 })
+    ctx.transport.failSends = true
+    ctx.tasks.push(makeTask({ pendingAsk: { ...PENDING } }))
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(0)
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('failed')
+    ctx.transport.failSends = false
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(0)
+    now += 1_000
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(1)
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('sent')
+  })
+
+  it('closes the card when the ask is answered or ignored in the app', async () => {
+    const ctx = await connected()
+    const task = makeTask({ pendingAsk: { ...PENDING } })
+    ctx.tasks.push(task)
+    await ctx.service.reconcile()
+    delete task.pendingAsk
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(1)
+    expect(ctx.transport.updated[0].messageId).toBe('om_1')
+    expect(JSON.stringify(ctx.transport.updated[0].card)).toContain('已在应用内处理')
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('closed')
+  })
+
+  it('marks the card as deleted when the task is removed', async () => {
+    const ctx = await connected()
+    ctx.tasks.push(makeTask({ pendingAsk: { ...PENDING } }))
+    await ctx.service.reconcile()
+    ctx.tasks.splice(0)
+    await ctx.service.reconcile()
+    expect(JSON.stringify(ctx.transport.updated[0].card)).toContain('任务已删除或问题已失效')
+  })
+
+  it('restores mappings after restart without resending and closes old cards', async () => {
+    const first = await connected()
+    first.tasks.push(makeTask({ pendingAsk: { ...PENDING } }))
+    await first.service.reconcile()
+    await first.service.dispose()
+
+    const transport = new FakeTransport()
+    const store = new FeishuConfigStore(first.dir, fakeCipher)
+    const tasks = [makeTask({ pendingAsk: { ...PENDING } })]
+    const service = new FeishuService({
+      config: store,
+      tasks: { list: () => tasks, answerAsk: async () => ({ ok: true }) },
+      transport
+    })
+    services.push(service)
+    await service.initialize()
+    await service.reconcile()
+    expect(transport.sent).toHaveLength(0)
+    delete tasks[0].pendingAsk
+    await service.reconcile()
+    expect(transport.updated).toHaveLength(1)
+    expect(JSON.stringify(transport.updated[0].card)).toContain('已在应用内处理')
+  })
+
+  it('resends pending cards to a newly bound owner after reset', async () => {
+    const ctx = await connected()
+    ctx.tasks.push(makeTask({ pendingAsk: { ...PENDING } }))
+    await ctx.service.reconcile()
+    await ctx.service.resetBinding()
+    expect(ctx.service.status().ownerBound).toBe(false)
+    await ctx.transport.message({
+      chatType: 'p2p',
+      senderOpenId: 'ou_new',
+      senderIsUser: true,
+      messageId: 'm_new',
+      chatId: 'c_new',
+      text: 'bind'
+    })
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(2)
+    expect(ctx.transport.sent[1].openId).toBe('ou_new')
+    expect(JSON.stringify(ctx.transport.updated.at(-1)?.card)).toContain('该问题已处理或已失效')
+  })
+
+  it('sends a test card only when enabled, connected and bound', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    expect((await ctx.service.sendTest()).ok).toBe(false)
+    await ctx.service.updateConfig({ enabled: true, appId: 'cli_1', appSecret: 'sec_1' })
+    expect((await ctx.service.sendTest()).ok).toBe(false)
+    await ctx.transport.message({
+      chatType: 'p2p',
+      senderOpenId: 'ou_owner',
+      senderIsUser: true,
+      messageId: 'm_bind',
+      chatId: 'c_1',
+      text: 'hi'
+    })
+    expect((await ctx.service.sendTest()).ok).toBe(true)
+    expect(JSON.stringify(ctx.transport.sent[0].card)).toContain('飞书决策链路测试')
+  })
+})
+
+describe('FeishuService card actions', () => {
+  async function withAsk() {
+    const ctx = await connected()
+    const task = makeTask({ pendingAsk: { ...PENDING } })
+    ctx.tasks.push(task)
+    await ctx.service.reconcile()
+    return { ...ctx, task }
+  }
+
+  it('answers with a choice and returns the resolved card', async () => {
+    const ctx = await withAsk()
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId: 'task-1', runId: 'run-1', kind: 'choice', index: 1 }
+    })
+    expect(ctx.calls).toEqual([{ id: 'task-1', answer: { choice: 1 } }])
+    expect(response.toast?.type).toBe('success')
+    expect(JSON.stringify(response.card)).toContain('你选择了「推荐 方案 B」')
+    const stored = await ctx.config.read()
+    expect(stored.cards['task-1']).toMatchObject({
+      state: 'answered',
+      answer: '推荐 方案 B',
+      answerKind: 'choice'
+    })
+  })
+
+  it('answers with trimmed text from the card form', async () => {
+    const ctx = await withAsk()
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: undefined,
+      actionName: 'feishu_text_submit__task-1__run-1',
+      formValue: { answer: '  自定义回答  ' }
+    })
+    expect(ctx.calls).toEqual([{ id: 'task-1', answer: { text: '自定义回答' } }])
+    expect(JSON.stringify(response.card)).toContain('已提交回答：自定义回答')
+    const stored = await ctx.config.read()
+    expect(stored.cards['task-1'].answerKind).toBe('text')
+    expect(stored.cards['task-1'].answer).toBe('自定义回答')
+  })
+
+  it('rejects operators who are not the bound owner', async () => {
+    const ctx = await withAsk()
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_stranger',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId: 'task-1', runId: 'run-1', kind: 'choice', index: 0 }
+    })
+    expect(response.toast?.content).toContain('无权回答')
+    expect(response.card).toBeUndefined()
+    expect(ctx.calls).toHaveLength(0)
+  })
+
+  it('rejects stale actions and returns the last resolved card', async () => {
+    const ctx = await withAsk()
+    await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId: 'task-1', runId: 'run-1', kind: 'choice', index: 0 }
+    })
+    const stale = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId: 'task-1', runId: 'run-1', kind: 'choice', index: 1 }
+    })
+    expect(stale.toast?.content).toBe('该问题已处理')
+    expect(JSON.stringify(stale.card)).toContain('你选择了「方案 A」')
+    expect(ctx.calls).toHaveLength(1)
+  })
+
+  it('keeps the card retryable when answerAsk fails', async () => {
+    const ctx = await withAsk()
+    ctx.setAnswerResult({ ok: false, message: '该会话正在终端中打开，请关闭该对话标签后再回答' })
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId: 'task-1', runId: 'run-1', kind: 'choice', index: 0 }
+    })
+    expect(response.toast?.type).toBe('error')
+    expect(response.toast?.content).toContain('终端中打开')
+    expect(response.card).toBeUndefined()
+    const stored = await ctx.config.read()
+    expect(stored.cards['task-1'].state).toBe('sent')
+  })
+
+  it('rejects empty text, invalid choices and malformed actions', async () => {
+    const ctx = await withAsk()
+    const empty = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: undefined,
+      actionName: 'feishu_text_submit__task-1__run-1',
+      formValue: { answer: '   ' }
+    })
+    expect(empty.toast?.content).toContain('请填写回答内容')
+    const badChoice = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId: 'task-1', runId: 'run-1', kind: 'choice', index: 3 }
+    })
+    expect(badChoice.toast?.content).toContain('无效的选项')
+    const malformed = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { kind: 'nope' }
+    })
+    expect(malformed.toast?.content).toContain('无效的操作')
+    expect(ctx.calls).toHaveLength(0)
+  })
+
+  it('handles the test card for the owner only', async () => {
+    const ctx = await connected()
+    const ok = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_test',
+      actionValue: { v: 1, kind: 'test' }
+    })
+    expect(ok.toast?.content).toBe('链路正常')
+    expect(JSON.stringify(ok.card)).toContain('已收到你的确认')
+    const denied = await ctx.transport.action({
+      operatorOpenId: 'ou_stranger',
+      messageId: 'om_test',
+      actionValue: { v: 1, kind: 'test' }
+    })
+    expect(denied.toast?.content).toContain('无权回答')
+  })
+})
