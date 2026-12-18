@@ -44,14 +44,14 @@ export const claudeAdapter: AgentAdapter = {
   },
 
   planLaunch(ctx: AgentLaunchContext): AgentLaunchPlan {
-    const { options, cwd, hookUrl, extraEnv } = ctx
+    const { options, cwd, hookUrl, extraEnv, awayMode } = ctx
     const launcher = resolveClaudeLauncher()
     if (!launcher.resolved) return { ok: false, message: CLAUDE_CLI_HINT }
 
     let args: string[]
     try {
       args = buildClaudeTerminalArgs(options, {
-        appendSystemPrompt: INTERACTIVE_ASK_INSTRUCTION,
+        ...(awayMode ? { appendSystemPrompt: INTERACTIVE_ASK_INSTRUCTION } : {}),
         ...(hookUrl ? { settingsJson: JSON.stringify(buildHookSettings(hookUrl)) } : {})
       })
     } catch (error) {

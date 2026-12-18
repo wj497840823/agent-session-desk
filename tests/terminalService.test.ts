@@ -259,3 +259,35 @@ it('uses input as a fallback for approval answers and interrupts', async () => {
   expect(events).toEqual(['approval', 'working', 'idle'])
   service.dispose()
 })
+
+it('injects the interactive ask prompt only while away mode is on', async () => {
+  const cwd = await tempDir()
+  dirs.push(cwd)
+  mocks.spawn.mockImplementation(() => ({
+    pid: process.pid, onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn()
+  }))
+  let away = false
+  const service = new TerminalService(() => null)
+  service.setAwayModeSource(() => away)
+  service.start({
+    cwd,
+    sessionId: '99999999-9999-4999-8999-999999999999',
+    cols: 80,
+    rows: 24,
+    mode: 'follow'
+  })
+  const normalArgs = mocks.spawn.mock.calls[0][1] as string[]
+  expect(normalArgs).not.toContain('--append-system-prompt')
+
+  away = true
+  service.start({
+    cwd,
+    sessionId: '99999999-9999-4999-8999-999999999998',
+    cols: 80,
+    rows: 24,
+    mode: 'follow'
+  })
+  const awayArgs = mocks.spawn.mock.calls[1][1] as string[]
+  expect(awayArgs).toContain('--append-system-prompt')
+  service.dispose()
+})

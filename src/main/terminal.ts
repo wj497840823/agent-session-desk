@@ -155,7 +155,8 @@ const plan = adapter.planLaunch({
       cwd,
       hookUrl,
       extraEnv: this.claudeEnv,
-      hermesHome: this.hermesHome
+      hermesHome: this.hermesHome,
+      awayMode: this.awayModeSource?.() === true
     })
     if (!plan.ok) return { ok: false, message: plan.message }
 

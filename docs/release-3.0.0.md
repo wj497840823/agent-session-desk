@@ -39,6 +39,6 @@
 ## 验证
 
 - `npm run typecheck` 通过。
-- `npm test`：559 passed / 1 skipped。
+- `npm test`：560 passed / 1 skipped。
 - `npm run build` 通过。
 - `npm run package`、`node scripts/verify-package.cjs` 通过。

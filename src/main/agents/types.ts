@@ -14,6 +14,8 @@ export interface AgentLaunchContext {
   extraEnv: Record<string, string>
   /** 设置面板里填写的 Hermes 数据目录（空/未填时使用默认 ~/.hermes）。 */
   hermesHome?: string
+  /** 离开模式：开启时才注入交互提问系统提示词，供飞书接管提问。 */
+  awayMode?: boolean
 }
 
 export type AgentLaunchPlan =
