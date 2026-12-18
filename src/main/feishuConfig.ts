@@ -50,6 +50,10 @@ function sanitizeString(value: unknown, max = 500): string {
   return typeof value === 'string' ? value.slice(0, max) : ''
 }
 
+function isSafeCardKey(key: string): boolean {
+  return key !== '__proto__' && key !== 'constructor' && key !== 'prototype'
+}
+
 function sanitizeAsk(value: unknown): FeishuAskCardInput | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const record = value as Record<string, unknown>
@@ -59,8 +63,8 @@ function sanitizeAsk(value: unknown): FeishuAskCardInput | undefined {
   const options = Array.isArray(record.options)
     ? record.options
       .filter((item): item is string => typeof item === 'string')
-      .map((item) => item.slice(0, 200))
       .slice(0, 5)
+      .map((item) => item.slice(0, 200))
     : []
   return {
     taskId,
@@ -112,7 +116,10 @@ export function parseStoredFeishuConfig(value: unknown): StoredFeishuConfig {
   if (record.cards && typeof record.cards === 'object' && !Array.isArray(record.cards)) {
     for (const [taskId, raw] of Object.entries(record.cards as Record<string, unknown>)) {
       const card = sanitizeCard(raw)
-      if (card && taskId) cards[taskId.slice(0, 80)] = card
+      if (card && taskId) {
+        const key = taskId.slice(0, 80)
+        if (isSafeCardKey(key)) cards[key] = card
+      }
     }
   }
   return {
@@ -140,7 +147,7 @@ export function pruneCards(
   const dropped = new Set(closed.slice(maxClosed).map(([taskId]) => taskId))
   const next: Record<string, FeishuCardMapping> = {}
   for (const [taskId, card] of entries) {
-    if (!dropped.has(taskId)) next[taskId] = card
+    if (!dropped.has(taskId) && isSafeCardKey(taskId)) next[taskId] = card
   }
   return next
 }
@@ -158,6 +165,7 @@ export class FeishuConfigStore {
   }
 
   async read(): Promise<StoredFeishuConfig> {
+    await this.writeQueue
     try {
       const raw = await readFile(this.filePath, 'utf8')
       return parseStoredFeishuConfig(JSON.parse(raw))
@@ -188,7 +196,11 @@ export class FeishuConfigStore {
     if (!(await this.cipher.available())) {
       throw new Error('系统密钥库不可用，无法保存 App Secret')
     }
-    return this.cipher.encrypt(plain)
+    try {
+      return await this.cipher.encrypt(plain)
+    } catch (error) {
+      throw new Error('App Secret 加密失败，请检查系统密钥库', { cause: error })
+    }
   }
 
   async decryptSecret(encoded: string): Promise<string> {
