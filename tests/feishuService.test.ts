@@ -853,3 +853,90 @@ describe('FeishuService card actions', () => {
     expect(stored.cards['task-1'].ask?.runId).toBe('run-2')
   })
 })
+
+async function waitFor(check: () => boolean, timeout = 2000): Promise<void> {
+  const end = Date.now() + timeout
+  while (Date.now() < end) {
+    if (check()) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('Timed out waiting for Feishu state')
+}
+
+describe('FeishuService QR registration', () => {
+  it('saves credentials and binds the owner after registration succeeds', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr', expireIn: 600 })
+      options.onStatus({ status: 'polling' })
+      return { appId: 'cli_new', appSecret: 'sec_new', ownerOpenId: 'ou_boss' }
+    })
+    const info = await ctx.service.startRegister()
+    expect(info.state).toBe('waiting')
+    await waitFor(() => ctx.service.status().enabled && ctx.service.status().connected)
+    const status = ctx.service.status()
+    expect(status.appId).toBe('cli_new')
+    expect(status.ownerOpenId).toBe('ou_boss')
+    expect(status.askRoutingActive).toBe(true)
+    const stored = await ctx.config.read()
+    expect(stored.secret).not.toContain('sec_new')
+    expect(ctx.qr.some((item) => item.url === 'https://example.test/qr')).toBe(true)
+    expect(ctx.qr.at(-1)?.state).toBe('success')
+  })
+
+  it('leaves the owner unbound when registration does not return open_id', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr2', expireIn: 600 })
+      return { appId: 'cli_new2', appSecret: 'sec_new2' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.service.status().enabled && ctx.service.status().connected)
+    expect(ctx.service.status().ownerBound).toBe(false)
+    await ctx.transport.message({
+      chatType: 'p2p',
+      senderOpenId: 'ou_boss2',
+      senderIsUser: true,
+      messageId: 'm_boss2',
+      chatId: 'c_boss2',
+      text: 'hi'
+    })
+    expect(ctx.service.status().ownerOpenId).toBe('ou_boss2')
+  })
+
+  it('maps registration errors without touching existing config', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr3', expireIn: 600 })
+      throw Object.assign(new Error('denied'), { code: 'access_denied', description: '用户拒绝' })
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.state === 'error')
+    expect(ctx.qr.at(-1)?.message).toContain('你拒绝了授权')
+    expect(ctx.service.status().enabled).toBe(false)
+    expect(ctx.transport.starts).toBe(0)
+  })
+
+  it('aborts the in-flight registration when cancelled', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    const captured: { options?: FeishuRegistrationOptions } = {}
+    ctx.setRegister((options) => {
+      captured.options = options
+      options.onQrCode({ url: 'https://example.test/qr4', expireIn: 600 })
+      return new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () =>
+          reject(Object.assign(new Error('aborted'), { code: 'abort' }))
+        )
+      })
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.some((item) => item.url === 'https://example.test/qr4'))
+    const cancelled = await ctx.service.cancelRegister()
+    expect(cancelled.state).toBe('cancelled')
+    expect(captured.options?.signal.aborted).toBe(true)
+  })
+})

@@ -252,9 +252,110 @@ export class FeishuService {
   }
 
   cancelRegister(): FeishuQrInfo {
-    this.registerAbort?.abort()
+    const controller = this.registerAbort
     this.registerAbort = null
+    if (controller) {
+      controller.abort()
+      if (!this.disposed) this.setQr({ state: 'cancelled', message: '已取消扫码' })
+    }
     return this.qr
+  }
+
+  async startRegister(): Promise<FeishuQrInfo> {
+    if (!this.registerApp) throw new Error('未提供飞书扫码创建接口')
+    const previous = this.registerAbort
+    this.registerAbort = null
+    previous?.abort()
+    const controller = new AbortController()
+    this.registerAbort = controller
+    this.setQr({ state: 'waiting', message: '正在生成授权链接…' })
+    void this.registerApp({
+      signal: controller.signal,
+      onQrCode: (info) => {
+        if (this.disposed || this.registerAbort !== controller) return
+        this.setQr({ state: 'waiting', url: info.url, expireIn: info.expireIn })
+      },
+      onStatus: (info) => {
+        if (this.disposed || this.registerAbort !== controller) return
+        const message = info.status === 'slow_down'
+          ? '网络较慢，继续等待'
+          : info.status === 'domain_switched'
+            ? '已切换授权域名，继续等待'
+            : '请在飞书中确认'
+        this.setQr({ ...this.qr, message })
+      }
+    }).then(async (result) => {
+      if (this.disposed || this.registerAbort !== controller) return
+      try {
+        await this.withConfigLock(async () => {
+          if (this.disposed || this.registerAbort !== controller) return
+          const encrypted = await this.config.encryptSecret(result.appSecret)
+          if (this.disposed || this.registerAbort !== controller) return
+          const previousConfig = {
+            enabled: this.stored.enabled,
+            appId: this.stored.appId,
+            secret: this.stored.secret,
+            ownerOpenId: this.stored.ownerOpenId,
+            boundAt: this.stored.boundAt,
+            plainSecret: this.secret,
+            secretError: this.secretError,
+            lastError: this.lastError
+          }
+          this.stored.enabled = true
+          this.stored.appId = result.appId.trim().slice(0, 100)
+          this.stored.secret = encrypted
+          if (result.ownerOpenId) {
+            this.stored.ownerOpenId = result.ownerOpenId
+            this.stored.boundAt = this.now()
+          }
+          this.secretError = undefined
+          this.lastError = undefined
+          try {
+            await this.persist()
+          } catch (error) {
+            this.stored.enabled = previousConfig.enabled
+            this.stored.appId = previousConfig.appId
+            this.stored.secret = previousConfig.secret
+            this.stored.ownerOpenId = previousConfig.ownerOpenId
+            this.stored.boundAt = previousConfig.boundAt
+            this.secret = previousConfig.plainSecret
+            this.secretError = previousConfig.secretError
+            this.lastError = previousConfig.lastError
+            throw error
+          }
+          this.secret = result.appSecret
+        })
+      } catch (error) {
+        if (this.disposed || this.registerAbort !== controller) return
+        this.registerAbort = null
+        this.setQr({ state: 'error', message: this.describeRegisterError(error) })
+        return
+      }
+      if (this.disposed || this.registerAbort !== controller) return
+      this.registerAbort = null
+      this.setQr({ state: 'success', message: '应用已创建并连接' })
+      await this.applyConnection()
+      this.touch()
+      this.emitStatus()
+      void this.reconcile()
+    }).catch((error: unknown) => {
+      if (this.disposed || this.registerAbort !== controller) return
+      this.registerAbort = null
+      this.setQr({ state: 'error', message: this.describeRegisterError(error) })
+    })
+    return this.qr
+  }
+
+  private describeRegisterError(error: unknown): string {
+    const record = error && typeof error === 'object' ? error as Record<string, unknown> : {}
+    const code = typeof record.code === 'string' ? record.code : ''
+    const description = typeof record.description === 'string'
+      ? record.description
+      : error instanceof Error ? error.message : String(error)
+    if (code === 'abort') return '已取消扫码'
+    if (code === 'access_denied') return '你拒绝了授权'
+    if (code === 'expired_token') return '授权链接已过期，请重试'
+    return description || '创建飞书应用失败'
   }
 
   async dispose(): Promise<void> {
