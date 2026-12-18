@@ -176,17 +176,34 @@ export class FeishuService {
         secret: this.stored.secret,
         plainSecret: this.secret,
         secretError: this.secretError,
-        lastError: this.lastError
+        lastError: this.lastError,
+        ownerOpenId: this.stored.ownerOpenId,
+        boundAt: this.stored.boundAt,
+        cards: this.stored.cards
       }
+      const nextAppId = typeof patch.appId === 'string'
+        ? patch.appId.trim().slice(0, 100)
+        : this.stored.appId
+      const nextEnabled = typeof patch.enabled === 'boolean'
+        ? patch.enabled
+        : this.stored.enabled
       let nextSecret: string | null = null
-      if (typeof patch.appSecret === 'string' && patch.appSecret.trim().length > 0) {
-        nextSecret = patch.appSecret
+      if (typeof patch.appSecret === 'string') {
+        const trimmed = patch.appSecret.trim()
+        if (trimmed.length > 0) nextSecret = trimmed
       }
       const encryptedSecret = nextSecret !== null
         ? await this.config.encryptSecret(nextSecret)
         : null
-      if (typeof patch.appId === 'string') this.stored.appId = patch.appId.trim().slice(0, 100)
-      if (typeof patch.enabled === 'boolean') this.stored.enabled = patch.enabled
+      const appIdChanged = nextAppId !== previous.appId
+      const enabledChanged = nextEnabled !== previous.enabled
+      this.stored.appId = nextAppId
+      this.stored.enabled = nextEnabled
+      if (appIdChanged) {
+        this.stored.ownerOpenId = ''
+        this.stored.boundAt = 0
+        this.stored.cards = {}
+      }
       if (encryptedSecret !== null && nextSecret !== null) {
         this.stored.secret = encryptedSecret
         this.secret = nextSecret
@@ -199,13 +216,20 @@ export class FeishuService {
         this.stored.appId = previous.appId
         this.stored.enabled = previous.enabled
         this.stored.secret = previous.secret
+        this.stored.ownerOpenId = previous.ownerOpenId
+        this.stored.boundAt = previous.boundAt
+        this.stored.cards = previous.cards
         this.secret = previous.plainSecret
         this.secretError = previous.secretError
         this.lastError = previous.lastError
         throw error
       }
       this.touch()
-      await this.applyConnection()
+      if (appIdChanged || enabledChanged || nextSecret !== null) {
+        await this.applyConnection()
+      } else {
+        this.emitStatus()
+      }
       void this.reconcile()
     })
     return this.status()
@@ -311,9 +335,9 @@ export class FeishuService {
       if (this.disposed || this.registerAbort !== controller) return
       try {
         const appId = typeof result?.appId === 'string' ? result.appId.trim().slice(0, 100) : ''
-        const appSecret = typeof result?.appSecret === 'string' ? result.appSecret : ''
+        const appSecret = typeof result?.appSecret === 'string' ? result.appSecret.trim() : ''
         const ownerOpenId = typeof result?.ownerOpenId === 'string' ? result.ownerOpenId.trim() : ''
-        if (!appId || !appSecret.trim()) {
+        if (!appId || !appSecret) {
           throw new Error('创建飞书应用失败：返回的凭证不完整')
         }
         await this.withConfigLock(async () => {

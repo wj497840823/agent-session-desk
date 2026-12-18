@@ -243,17 +243,18 @@ describe('FeishuService core', () => {
     }
     const stored = await ctx.config.read()
     expect(stored.appId).toBe('cli_new')
-    expect(stored.ownerOpenId).toBe('ou_old')
-    expect(stored.boundAt).toBe(123)
-    expect(stored.cards['task-old']?.messageId).toBe('om_old')
+    expect(stored.ownerOpenId).toBe('')
+    expect(stored.boundAt).toBe(0)
+    expect(stored.cards).toEqual({})
     expect(stored.secret).not.toBe('')
     expect(stored.secret).not.toContain('sec_old')
     expect(ctx.service.status()).toMatchObject({
       appId: 'cli_new',
-      ownerOpenId: 'ou_old',
+      ownerBound: false,
       configured: true,
       askRoutingActive: true
     })
+    expect(ctx.service.status().ownerOpenId).toBeUndefined()
   })
 
   it('keeps the stored secret when appSecret is omitted or empty', async () => {
@@ -270,6 +271,110 @@ describe('FeishuService core', () => {
     expect(afterWhitespace.secret).toBe(stored.secret)
     expect(afterWhitespace.appId).toBe('cli_3')
     expect(ctx.service.status().configured).toBe(true)
+  })
+
+  it('clears owner binding, card mappings and reconnects when appId changes', async () => {
+    const ctx = await connected({ now: () => 5000 })
+    ctx.tasks.push(makeTask({ pendingAsk: { ...PENDING } }))
+    await ctx.service.reconcile()
+    await waitFor(() => ctx.transport.sent.length === 1)
+    const before = await ctx.config.read()
+    expect(before.ownerOpenId).toBe('ou_owner')
+    expect(before.boundAt).toBe(5000)
+    expect(before.cards['task-1']?.messageId).toBeTruthy()
+    const startsBefore = ctx.transport.starts
+
+    const status = await ctx.service.updateConfig({ appId: 'cli_2' })
+    expect(status.appId).toBe('cli_2')
+    expect(status.ownerBound).toBe(false)
+    expect(status.ownerOpenId).toBeUndefined()
+    expect(status.connected).toBe(true)
+    expect(ctx.transport.starts).toBe(startsBefore + 1)
+    expect(ctx.transport.startInputs.at(-1)).toEqual({ appId: 'cli_2', appSecret: 'sec_1' })
+    const stored = await ctx.config.read()
+    expect(stored.appId).toBe('cli_2')
+    expect(stored.ownerOpenId).toBe('')
+    expect(stored.boundAt).toBe(0)
+    expect(stored.cards).toEqual({})
+  })
+
+  it('keeps owner binding and card mappings when only the secret changes', async () => {
+    const ctx = await connected({ now: () => 6000 })
+    ctx.tasks.push(makeTask({ pendingAsk: { ...PENDING } }))
+    await ctx.service.reconcile()
+    await waitFor(() => ctx.transport.sent.length === 1)
+    const before = await ctx.config.read()
+    expect(before.ownerOpenId).toBe('ou_owner')
+    expect(before.boundAt).toBe(6000)
+    expect(before.cards['task-1']?.messageId).toBeTruthy()
+    const startsBefore = ctx.transport.starts
+
+    const status = await ctx.service.updateConfig({ appSecret: 'sec_2' })
+    expect(status.appId).toBe('cli_1')
+    expect(status.ownerOpenId).toBe('ou_owner')
+    expect(status.ownerBound).toBe(true)
+    expect(status.connected).toBe(true)
+    expect(ctx.transport.starts).toBe(startsBefore + 1)
+    expect(ctx.transport.startInputs.at(-1)).toEqual({ appId: 'cli_1', appSecret: 'sec_2' })
+    const stored = await ctx.config.read()
+    expect(stored.ownerOpenId).toBe('ou_owner')
+    expect(stored.boundAt).toBe(6000)
+    expect(stored.cards['task-1']?.messageId).toBe(before.cards['task-1']?.messageId)
+    expect(await ctx.config.decryptSecret(stored.secret)).toBe('sec_2')
+  })
+
+  it('stores and connects with a trimmed app secret', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    const status = await ctx.service.updateConfig({
+      enabled: true,
+      appId: 'cli_1',
+      appSecret: '  sec_padded  '
+    })
+    expect(status.configured).toBe(true)
+    expect(status.connected).toBe(true)
+    expect(ctx.transport.startInputs.at(-1)).toEqual({ appId: 'cli_1', appSecret: 'sec_padded' })
+    const stored = await ctx.config.read()
+    expect(await ctx.config.decryptSecret(stored.secret)).toBe('sec_padded')
+  })
+
+  it('does not restart the connection when config changes are not connection-related', async () => {
+    const ctx = await connected()
+    const startsBefore = ctx.transport.starts
+    const statusesBefore = ctx.statuses.length
+    const status = await ctx.service.updateConfig({ appId: '  cli_1  ', enabled: true })
+    expect(status.connected).toBe(true)
+    expect(status.ownerOpenId).toBe('ou_owner')
+    expect(ctx.transport.starts).toBe(startsBefore)
+    expect(ctx.statuses.length).toBeGreaterThan(statusesBefore)
+  })
+
+  it('restores owner binding and card mappings when persisting an appId change fails', async () => {
+    const ctx = await connected({ now: () => 7000 })
+    ctx.tasks.push(makeTask({ pendingAsk: { ...PENDING } }))
+    await ctx.service.reconcile()
+    await waitFor(() => ctx.transport.sent.length === 1)
+    const before = await ctx.config.read()
+    expect(before.ownerOpenId).toBe('ou_owner')
+    expect(before.cards['task-1']?.messageId).toBeTruthy()
+    const originalWrite = ctx.config.write.bind(ctx.config)
+    let failNext = true
+    ctx.config.write = async (config) => {
+      if (failNext) {
+        failNext = false
+        throw new Error('disk full')
+      }
+      await originalWrite(config)
+    }
+    await expect(ctx.service.updateConfig({ appId: 'cli_2' })).rejects.toThrow('disk full')
+    const status = ctx.service.status()
+    expect(status.appId).toBe('cli_1')
+    expect(status.ownerOpenId).toBe('ou_owner')
+    expect(status.ownerBound).toBe(true)
+    expect(status.connected).toBe(true)
+    expect(await ctx.config.read()).toEqual(before)
+    await ctx.service.updateConfig({})
+    expect(await ctx.config.read()).toEqual(before)
   })
 
   it('binds the owner from the first private user message and ignores others', async () => {
@@ -976,6 +1081,25 @@ describe('FeishuService QR registration', () => {
     expect(stored.secret).not.toContain('sec_new')
     expect(ctx.qr.some((item) => item.url === 'https://example.test/qr')).toBe(true)
     expect(ctx.qr.at(-1)?.state).toBe('success')
+  })
+
+  it('trims registration credentials before storing and connecting', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-trimmed', expireIn: 600 })
+      return { appId: ' cli_trimmed ', appSecret: '  sec_trimmed  ', ownerOpenId: ' ou_trimmed ' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.state === 'success' && ctx.service.status().connected)
+    expect(ctx.transport.startInputs.at(-1)).toEqual({
+      appId: 'cli_trimmed',
+      appSecret: 'sec_trimmed'
+    })
+    const stored = await ctx.config.read()
+    expect(stored.appId).toBe('cli_trimmed')
+    expect(stored.ownerOpenId).toBe('ou_trimmed')
+    expect(await ctx.config.decryptSecret(stored.secret)).toBe('sec_trimmed')
   })
 
   it('leaves the owner unbound when registration does not return open_id', async () => {

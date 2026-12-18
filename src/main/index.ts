@@ -224,6 +224,7 @@ let watchErrorNotified = false
 let tray: Tray | null = null
 let isQuitting = false
 let quitCleanupStarted = false
+let quitReady = false
 let backgroundNoticeShown = false
 let minimizeToTray = true
 let localApi: LocalApiService | null = null
@@ -539,13 +540,14 @@ app.on('will-quit', () => {
 })
 
 app.on('before-quit', (event) => {
-  if (quitCleanupStarted) {
+  if (quitReady) {
     isQuitting = true
     return
   }
-  quitCleanupStarted = true
   event.preventDefault()
   isQuitting = true
+  if (quitCleanupStarted) return
+  quitCleanupStarted = true
   triggerService?.dispose()
   approvals.dispose()
   void syncLocalApi()
@@ -555,7 +557,10 @@ app.on('before-quit', (event) => {
   stopWatching?.()
   stopWatching = null
   destroyTray()
-  void feishuService.dispose().finally(() => app.quit())
+  void feishuService.dispose().finally(() => {
+    quitReady = true
+    app.quit()
+  })
 })
 
 app.on('window-all-closed', () => {
