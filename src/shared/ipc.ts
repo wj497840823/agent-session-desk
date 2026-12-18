@@ -83,5 +83,14 @@ export const IPC = {
   backgroundRead: 'background:read',
   backgroundClear: 'background:clear',
   dataChanged: 'data:changed',
+  feishuStatus: 'feishu:status',
+  feishuUpdate: 'feishu:update',
+  feishuBindReset: 'feishu:bind-reset',
+  feishuTest: 'feishu:test',
+  feishuRegisterStart: 'feishu:register-start',
+  feishuRegisterCancel: 'feishu:register-cancel',
+  feishuOpenUrl: 'feishu:open-url',
+  feishuStatusChanged: 'feishu:status-changed',
+  feishuQrChanged: 'feishu:qr-changed',
   sessionRefreshInterest: 'session:refresh-interest'
 } as const

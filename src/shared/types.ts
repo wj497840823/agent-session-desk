@@ -220,6 +220,35 @@ export interface LocalApiInfo {
   token: string | null
 }
 
+export interface FeishuStatus {
+  enabled: boolean
+  configured: boolean
+  hasSecret: boolean
+  appId: string
+  ownerOpenId?: string
+  ownerBound: boolean
+  connected: boolean
+  connecting: boolean
+  /** enabled 且凭证有效时为真；此时无人值守任务的提问一律等待人工回答。 */
+  askRoutingActive: boolean
+  lastError?: string
+  updatedAt: number
+}
+
+export interface FeishuConfigPatch {
+  enabled?: boolean
+  appId?: string
+  /** 省略或空字符串表示保持已保存的 Secret 不变。 */
+  appSecret?: string
+}
+
+export interface FeishuQrInfo {
+  state: 'idle' | 'waiting' | 'success' | 'error' | 'cancelled'
+  url?: string
+  expireIn?: number
+  message?: string
+}
+
 export interface SkippedTrigger {
   taskId: string
   at: number
@@ -661,6 +690,15 @@ export interface ClaudeViewApi {
   readActiveScheduledTaskLog(id: string): Promise<string>
   retryScheduledTask(id: string): Promise<ActionResult>
   onSchedulesChanged(callback: () => void): () => void
+  getFeishuStatus(): Promise<FeishuStatus>
+  updateFeishuConfig(patch: FeishuConfigPatch): Promise<FeishuStatus>
+  resetFeishuBinding(): Promise<FeishuStatus>
+  sendFeishuTest(): Promise<ActionResult>
+  startFeishuRegister(): Promise<FeishuQrInfo>
+  cancelFeishuRegister(): Promise<FeishuQrInfo>
+  openFeishuUrl(url: string): Promise<ActionResult>
+  onFeishuStatusChanged(callback: (status: FeishuStatus) => void): () => void
+  onFeishuQrChanged(callback: (info: FeishuQrInfo) => void): () => void
   readClaudeMd(
     scope: ClaudeMdScope,
     projectKey?: string,

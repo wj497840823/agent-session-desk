@@ -96,6 +96,31 @@ const api: ClaudeViewApi = {
       ipcRenderer.removeListener(IPC.schedulesChanged, listener)
     }
   },
+  getFeishuStatus: () => ipcRenderer.invoke(IPC.feishuStatus),
+  updateFeishuConfig: (patch) => ipcRenderer.invoke(IPC.feishuUpdate, patch),
+  resetFeishuBinding: () => ipcRenderer.invoke(IPC.feishuBindReset),
+  sendFeishuTest: () => ipcRenderer.invoke(IPC.feishuTest),
+  startFeishuRegister: () => ipcRenderer.invoke(IPC.feishuRegisterStart),
+  cancelFeishuRegister: () => ipcRenderer.invoke(IPC.feishuRegisterCancel),
+  openFeishuUrl: (url) => ipcRenderer.invoke(IPC.feishuOpenUrl, url),
+  onFeishuStatusChanged: (callback) => {
+    const listener = (_event: unknown, status: Parameters<typeof callback>[0]): void => {
+      callback(status)
+    }
+    ipcRenderer.on(IPC.feishuStatusChanged, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.feishuStatusChanged, listener)
+    }
+  },
+  onFeishuQrChanged: (callback) => {
+    const listener = (_event: unknown, info: Parameters<typeof callback>[0]): void => {
+      callback(info)
+    }
+    ipcRenderer.on(IPC.feishuQrChanged, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.feishuQrChanged, listener)
+    }
+  },
   getGitStatus: (projectKey, force) =>
     ipcRenderer.invoke(IPC.gitStatus, projectKey, force),
   getGitStatuses: (projectKeys) =>
