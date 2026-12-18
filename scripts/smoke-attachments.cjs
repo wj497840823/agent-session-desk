@@ -231,9 +231,13 @@ module.exports = async ({ win, dir, projectDir, sessionId, configDir, js, until,
     await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
     await until(() => js(`!document.querySelector('.file-reference-menu')`), 'terminal file menu closed')
     checks.push('Right-clicking a terminal path opens the file menu without opening the file')
+    // 错误提示浮层固定在窗口底部居中，会挡住终端底部几行的点击命中。
+    const waitToastGone = () => until(() => js(`!document.querySelector('.toast')`), 'toast dismissed')
+    await waitToastGone()
     win.webContents.send('terminal:data', { ptyId, data: '\r\n"' + documentPath + '"\r\n' })
-    await until(() => js(`Array.from(document.querySelectorAll('.terminal-tab-view.active .xterm-rows > div')).some(row => row.textContent.includes('"C:'))`), 'wrapped terminal path')
-    const wrappedPoint = await js(`(() => { const row = Array.from(document.querySelectorAll('.terminal-tab-view.active .xterm-rows > div')).find(row => row.textContent.includes('"C:'));
+    const pathPrefix = '"' + documentPath.slice(0, 6)
+    await until(() => js(`Array.from(document.querySelectorAll('.terminal-tab-view.active .xterm-rows > div')).some(row => row.textContent.includes(${JSON.stringify(pathPrefix)}))`), 'wrapped terminal path')
+    const wrappedPoint = await js(`(() => { const row = Array.from(document.querySelectorAll('.terminal-tab-view.active .xterm-rows > div')).find(row => row.textContent.includes(${JSON.stringify(pathPrefix)}));
       const r = row.getBoundingClientRect(); return { x:r.left + 20, y:r.top + r.height / 2 }; })()`)
     const openedBeforeWrap = opened.length
     await win.webContents.debugger.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...wrappedPoint })
@@ -251,6 +255,7 @@ module.exports = async ({ win, dir, projectDir, sessionId, configDir, js, until,
     win.webContents.send('data:changed')
     await delay(100)
     const clickTerminalRow = async (text) => {
+      await waitToastGone()
       await until(() => js(`Array.from(document.querySelectorAll('.terminal-tab-view.active .xterm-rows > div')).some(row => row.textContent.startsWith(${JSON.stringify(text)}))`), 'terminal test row ' + text)
       const position = await js(`(() => {
         const row = Array.from(document.querySelectorAll('.terminal-tab-view.active .xterm-rows > div')).find(row => row.textContent.startsWith(${JSON.stringify(text)}));

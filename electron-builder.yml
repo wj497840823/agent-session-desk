@@ -1,5 +1,5 @@
 appId: com.local.claude-session-manager
-productName: Claude Session Desk
+productName: Agent Session Desk
 npmRebuild: false
 directories:
   output: dist
@@ -38,7 +38,7 @@ win:
       arch:
         - x64
   icon: build/icon.png
-  artifactName: ClaudeSessionDesk-${version}-win-${arch}.${ext}
+  artifactName: AgentSessionDesk-${version}-win-${arch}.${ext}
 mac:
   category: public.app-category.developer-tools
   icon: build/icon.icns
@@ -56,9 +56,9 @@ mac:
         - arm64
   # 无开发者证书：跳过正式签名，afterPack 里做 ad-hoc 签名保证 M1 可运行
   identity: null
-  artifactName: ClaudeSessionDesk-${version}-mac-${arch}.${ext}
+  artifactName: AgentSessionDesk-${version}-mac-${arch}.${ext}
 portable:
-  artifactName: ClaudeSessionDesk-${version}-portable.exe
+  artifactName: AgentSessionDesk-${version}-portable.exe
   splashImage: build/splash.bmp
 nsis:
   oneClick: false
@@ -66,7 +66,7 @@ nsis:
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: Claude Session Desk
-  artifactName: ClaudeSessionDesk-${version}-setup.${ext}
+  shortcutName: Agent Session Desk
+  artifactName: AgentSessionDesk-${version}-setup.${ext}
 dmg:
   sign: false

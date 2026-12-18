@@ -21,7 +21,7 @@ afterEach(async () => {
 it('opens more than eight PTYs and stops a matching group asynchronously', async () => {
   const cwd = await tempDir()
   dirs.push(cwd)
-  mocks.spawn.mockImplementation(() => ({ pid: process.pid, onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn() }))
+  mocks.spawn.mockImplementation(() => ({ pid: process.pid, onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn(), kill: vi.fn() }))
   const service = new TerminalService(() => null)
   const ids: string[] = []
   const sessionIds: string[] = []
@@ -33,15 +33,24 @@ it('opens more than eight PTYs and stops a matching group asynchronously', async
     ids.push(result.ptyId!)
   }
   expect(mocks.spawn).toHaveBeenCalledTimes(12)
-  const callbacks: Array<() => void> = []
-  mocks.execFile.mockImplementation((_file, _args, _options, callback) => callbacks.push(() => callback(null)))
-  const stopping = service.stopSessions(sessionIds.slice(0, 3))
-  expect(mocks.execFile).toHaveBeenCalledTimes(3)
-  expect(mocks.execFileSync).not.toHaveBeenCalledWith('taskkill', expect.anything(), expect.anything())
-  const duplicate = service.stop(ids[0])
-  expect(mocks.execFile).toHaveBeenCalledTimes(3)
-  callbacks.forEach((callback) => callback())
-  await Promise.all([stopping, duplicate])
+  if (process.platform === 'win32') {
+    const callbacks: Array<() => void> = []
+    mocks.execFile.mockImplementation((_file, _args, _options, callback) => callbacks.push(() => callback(null)))
+    const stopping = service.stopSessions(sessionIds.slice(0, 3))
+    expect(mocks.execFile).toHaveBeenCalledTimes(3)
+    expect(mocks.execFileSync).not.toHaveBeenCalledWith('taskkill', expect.anything(), expect.anything())
+    const duplicate = service.stop(ids[0])
+    expect(mocks.execFile).toHaveBeenCalledTimes(3)
+    callbacks.forEach((callback) => callback())
+    await Promise.all([stopping, duplicate])
+  } else {
+    const stopping = service.stopSessions(sessionIds.slice(0, 3))
+    expect(mocks.spawn.mock.results.slice(0, 3).every((result) => result.value.kill.mock.calls.length === 1)).toBe(true)
+    const duplicate = service.stop(ids[0])
+    expect(mocks.spawn.mock.results.slice(0, 3).every((result) => result.value.kill.mock.calls.length === 1)).toBe(true)
+    await Promise.all([stopping, duplicate])
+    expect(mocks.execFile).not.toHaveBeenCalled()
+  }
   expect(() => service.write(ids[0], 'test')).toThrow('终端不存在')
   expect(() => service.write(ids[3], 'test')).not.toThrow()
   service.dispose()

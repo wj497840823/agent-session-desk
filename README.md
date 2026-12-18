@@ -1,6 +1,6 @@
-# Claude Session Desk
+# Agent Session Desk
 
-Windows / macOS 上的 Claude Code 会话工作台。[GitHub 仓库](https://github.com/wj497840823/claude-session-desk) · [下载 Releases](https://github.com/wj497840823/claude-session-desk/releases)。应用显示名称为 **Claude Session Desk**，中文界面副标题为“会话工作台”。
+Windows / macOS 上的 Claude Code / Hermes 会话工作台。[GitHub 仓库](https://github.com/wj497840823/claude-session-desk) · [下载 Releases](https://github.com/wj497840823/claude-session-desk/releases)。应用显示名称为 **Agent Session Desk**，中文界面副标题为“智能体会话工作台”。
 
 一个桌面应用，用来浏览、搜索和管理本机 Claude Code 的历史会话，并可以直接在应用内与 Claude 对话，或一键在新终端中 `claude --resume` 回到原会话。
 
@@ -15,17 +15,27 @@ Windows / macOS 上的 Claude Code 会话工作台。[GitHub 仓库](https://git
 当前版本为 **3.0.0**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
 
 ```
-便携版：dist/ClaudeSessionDesk-<version>-portable.exe
-安装包：dist/ClaudeSessionDesk-<version>-setup.exe
-macOS：dist/ClaudeSessionDesk-<version>-mac-x64.dmg
-       dist/ClaudeSessionDesk-<version>-mac-arm64.dmg
+便携版：dist/AgentSessionDesk-<version>-portable.exe
+安装包：dist/AgentSessionDesk-<version>-setup.exe
+macOS：dist/AgentSessionDesk-<version>-mac-x64.dmg
+       dist/AgentSessionDesk-<version>-mac-arm64.dmg
 ```
 
 安装包按当前用户安装，可选择安装目录，并创建开始菜单和桌面快捷方式。便携版双击即可运行，无需安装。首次运行 Windows 可能提示 SmartScreen（未签名应用），选择「更多信息 → 仍要运行」即可。
 
-macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：在 Finder 中右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Claude Session Desk.app"` 后重新启动。从 Dock/Finder 启动不会读取 `~/.zshrc` 的 PATH，找不到 Claude CLI 时建议设置 `CLAUDE_CLI_PATH` 环境变量。
+macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：在 Finder 中右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Agent Session Desk.app"` 后重新启动。从 Dock/Finder 启动不会读取 `~/.zshrc` 的 PATH，找不到 Claude CLI 时建议设置 `CLAUDE_CLI_PATH` 环境变量。
 
-## 3.0.0：飞书决策接入
+## 3.0.0：更名、多 Agent 引擎与飞书决策
+
+### 更名与多 Agent 引擎
+
+- 应用更名为 **Agent Session Desk**；首次启动会把旧的 `claude-session-manager` 用户数据自动迁移到 `agent-session-desk`。
+- 支持 Claude Code 与 Hermes 两个引擎：顶栏可切换当前引擎，设置中可填写 Hermes 数据目录。
+- 左下角新增 CPU / 内存系统资源监控条；项目行显示该项目的会话文件占用。
+- 移除 `history.jsonl` 历史记录加载与历史记录区，仅展示可恢复的完整会话。
+- 设置弹窗改为侧栏导航布局；背景图上限提升到 20MB。
+
+### 飞书决策接入
 
 - 主进程内嵌飞书自建应用机器人长连接，无需公网回调地址。
 - 启用后，定时任务的 `claudeview` 提问一律发飞书交互卡片；点选项或填写文字后自动续跑原会话。
@@ -71,7 +81,7 @@ macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：�
 - 三栏布局：项目 → 会话列表 → 右侧工作台
 - 右侧工作台用标签页承载实时 Claude 终端；「会话记录」按需从终端菜单打开，可随时关闭
 - 左侧项目栏和活动会话列表可分别收起；两块面板的宽度都可以拖拽调整，双击分隔条恢复默认宽度
-- 项目右键菜单支持在终端打开、在文件夹打开、删除单个会话、删除整个项目的会话（保留项目文件夹和历史记录）
+- 项目右键菜单支持在终端打开、在文件夹打开、删除单个会话、删除整个项目的会话（保留项目文件夹）
 - 活动会话列表显示项目色点、项目名和时间；点击项目名可直接筛选该项目
 - 关闭窗口后可在托盘后台运行，托盘可恢复窗口或退出；最小化仍显示任务栏图标
 - 应用内嵌真实 Claude Code 终端：可恢复会话、在项目内新建对话、选择文件夹新建项目
@@ -111,7 +121,7 @@ Claude Code 默认只保留 **30 天**的会话 transcript（`cleanupPeriodDays`
 
 - 窗口隐藏到托盘或最小化时暂停会话扫描，恢复窗口时只刷新一次。
 - 文件监听去抖为 1.2 秒，重复的刷新请求会合并，避免并发全量扫描。
-- 元数据缓存只在会话文件真的变化时写回 `cache.json`；历史记录解析按文件 mtime/size 复用。
+- 元数据缓存只在会话文件真的变化时写回 `cache.json`。
 - 自动继续对话时不再后台加载 Markdown 详情，只有打开「会话记录」才解析。
 
 启动前可选择权限模式：
@@ -168,10 +178,8 @@ macOS 上如果提示找不到 CLI，先在终端执行 `claude --version` 确�
 
 ## 数据与安全
 
-- 应用会读取 Claude 会话文件，并执行两类删除：
-  - 活动会话：`.jsonl` 及附属目录移入系统回收站。
-  - 历史记录：先从 `~/.claude/history.jsonl` 自动备份，再移除对应 sessionId 的提示行。
-- 收藏和元信息缓存在 `%APPDATA%\claude-session-manager\`（macOS 为 `~/Library/Application Support/claude-session-manager/`），不会修改 Claude 会话内容。
+- 应用会读取 Claude 会话文件；删除会话时会把 `.jsonl` 及附属目录移入系统回收站。
+- 收藏和元信息缓存在 `%APPDATA%\agent-session-desk\`（macOS 为 `~/Library/Application Support/agent-session-desk/`）；更名前的 `claude-session-manager` 数据会在首次启动时自动迁移。不会修改 Claude 会话内容。
 - 删除只影响选中的 `.jsonl` 及同名附属目录（`subagents/`、`tool-results/`）。
 - 工具输出的完整内容若被 Claude 外部化保存，应用只提供「打开完整输出」，不会自动读取。
 
@@ -207,13 +215,12 @@ node node_modules/electron/install.js
 可以临时指定其他 Claude 数据根目录，避免触碰真实历史：
 
 ```powershell
-$env:CLAUDE_SESSION_MANAGER_ROOT = 'E:/temp/claude-projects'
+$env:AGENT_SESSION_DESK_ROOT = 'E:/temp/claude-projects'
 npm run dev
 ```
 
 ## 已知限制
 
-- 仅历史会话没有完整对话，无法恢复或导出完整内容。
 - 应用内对话不默认提供 `bypassPermissions`（跳过所有权限）；具体工具授权使用 Claude 原生提示和 `/permissions`。
 - 如果 Claude 的 fullscreen TUI 在 xterm 中启动失败，CLI 会回退到 classic renderer；功能不受影响。
 - Windows 包只包含 `win32-x64` 的 node-pty 原生模块；macOS 包包含 `darwin-x64` 与 `darwin-arm64`。

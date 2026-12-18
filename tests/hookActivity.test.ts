@@ -106,7 +106,7 @@ describe('permissionHookOutput', () => {
         hookEventName: 'PermissionRequest',
         decision: {
           behavior: 'deny',
-          message: '用户在 Claude Session Desk 中拒绝了此操作'
+          message: '用户在 Agent Session Desk 中拒绝了此操作',
         }
       }
     })

@@ -113,7 +113,7 @@ describe('terminalArgs', () => {
         cols: 120,
         rows: 30
       })
-    ).toEqual({ cwd: 'E:/demo', sessionId: SID, mode: 'plan', cols: 120, rows: 30 })
+    ).toEqual({ cwd: 'E:/demo', sessionId: SID, mode: 'plan', cols: 120, rows: 30, engine: 'claude' })
 
     expect(() =>
       normalizeTerminalOptions({

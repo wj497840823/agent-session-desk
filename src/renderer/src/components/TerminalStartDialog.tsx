@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
-import type { TerminalEffort, TerminalPermissionMode } from '@shared/types'
+import { agentNoun } from '@shared/types'
+import type { AgentEngine, TerminalEffort, TerminalPermissionMode } from '@shared/types'
 import { useStore } from '../store'
 import { useDialog } from '../lib/useDialog'
 
 const MODE_OPTIONS: Array<{ value: TerminalPermissionMode; label: string }> = [
-  { value: 'follow', label: '跟随 Claude 设置（默认）' },
   { value: 'manual', label: 'manual — 逐次询问' },
   { value: 'auto', label: 'auto — 自动判断' },
   { value: 'acceptEdits', label: 'acceptEdits — 自动接受编辑' },
@@ -16,6 +16,8 @@ const MODE_OPTIONS: Array<{ value: TerminalPermissionMode; label: string }> = [
 export default function TerminalStartDialog(): React.JSX.Element | null {
   const request = useStore((state) => state.terminalDialog)
   const terminalCount = useStore((state) => state.terminals.length)
+  const agents = useStore((state) => state.agents)
+  const activeAgent = useStore((state) => state.activeAgent)
   const defaultMode = useStore(
     (state) => state.snapshot?.settings.defaultPermissionMode ?? 'follow'
   )
@@ -33,6 +35,13 @@ export default function TerminalStartDialog(): React.JSX.Element | null {
   }, [request, defaultMode])
 
   if (!request) return null
+
+  // 引擎由顶部 Agent 切换条决定；resume/fork 请求自带引擎时以请求为准。
+  const engine: AgentEngine = request.engine ?? activeAgent
+  const isHermes = engine === 'hermes'
+  const engineLabel =
+    agents.find((agent) => agent.id === engine)?.label ??
+    (isHermes ? 'Hermes Agent' : 'Claude Code')
 
   const title =
     request.kind === 'fork'
@@ -78,40 +87,64 @@ export default function TerminalStartDialog(): React.JSX.Element | null {
           {terminalCount > 0 ? `，当前已打开 ${terminalCount} 个对话` : ''}。
         </p>
 
-        <label className="dialog-field">
-          <span>权限模式</span>
-          <select
-            value={mode}
-            onChange={(event) =>
-              setMode(event.target.value as TerminalPermissionMode)
-            }
-          >
-            {MODE_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
+        <div className="dialog-field">
+          <span>会话引擎</span>
+          <div className={`engine-badge ${engine}`}>
+            <span className={`agent-pill-ico ${engine}`}>{isHermes ? 'H' : 'C'}</span>
+            {engineLabel}
+            <small>由顶部 Agent 切换条决定</small>
+          </div>
+        </div>
+
+        {!isHermes && (
+          <label className="dialog-field">
+            <span>权限模式</span>
+            <select
+              value={mode}
+              onChange={(event) =>
+                setMode(event.target.value as TerminalPermissionMode)
+              }
+            >
+              <option value="follow">
+                跟随 {agentNoun(engine)} 设置（默认）
               </option>
-            ))}
-          </select>
-        </label>
-        <p className="dialog-hint">
-          运行中可在 Claude 终端内用 Shift+Tab 切换权限模式；具体工具授权由 Claude 原生提示处理。
-        </p>
-        <label className="dialog-field">
-          <span>Effort</span>
-          <select
-            value={effort}
-            onChange={(event) =>
-              setEffort(event.target.value as TerminalEffort | 'default')
-            }
-          >
-            <option value="default">默认（模型默认）</option>
-            <option value="max">max — 最深推理（更慢）</option>
-          </select>
-        </label>
-        <p className="dialog-hint">
-          会话中可输入 /effort 切换；滑块里按 s 仅本会话，Enter 会保存为以后默认。
-        </p>
-        {mode === 'bypassPermissions' && (
+              {MODE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {isHermes ? (
+          <p className="dialog-hint">
+            Hermes 的工具授权由 CLI 自身处理，应用内权限模式与 Effort 选项不适用。
+          </p>
+        ) : (
+          <p className="dialog-hint">
+            运行中可在 Claude 终端内用 Shift+Tab 切换权限模式；具体工具授权由 Claude 原生提示处理。
+          </p>
+        )}
+        {!isHermes && (
+          <label className="dialog-field">
+            <span>Effort</span>
+            <select
+              value={effort}
+              onChange={(event) =>
+                setEffort(event.target.value as TerminalEffort | 'default')
+              }
+            >
+              <option value="default">默认（模型默认）</option>
+              <option value="max">max — 最深推理（更慢）</option>
+            </select>
+          </label>
+        )}
+        {!isHermes && (
+          <p className="dialog-hint">
+            会话中可输入 /effort 切换；滑块里按 s 仅本会话，Enter 会保存为以后默认。
+          </p>
+        )}
+        {mode === 'bypassPermissions' && !isHermes && (
           <p className="dialog-hint" style={{ color: 'var(--danger)' }}>
             bypassPermissions 会跳过所有权限检查，仅建议在隔离环境使用；公司策略可能禁用。
           </p>
@@ -137,6 +170,7 @@ export default function TerminalStartDialog(): React.JSX.Element | null {
                     : '副本对话',
                   kind: 'fork',
                   mode,
+                  ...(engine !== 'claude' ? { engine } : {}),
                   ...(effort === 'default' ? {} : { effort })
                 })
                 return
@@ -148,7 +182,8 @@ export default function TerminalStartDialog(): React.JSX.Element | null {
                 sessionId: request.sessionId,
                 sessionTitle: request.sessionTitle,
                 kind: request.kind,
-                mode,
+                mode: isHermes ? 'follow' : mode,
+                ...(engine !== 'claude' ? { engine } : {}),
                 ...(effort === 'default' ? {} : { effort })
               })
             }}

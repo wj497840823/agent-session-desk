@@ -44,7 +44,7 @@ import {
 import type { HookRelayLike } from './hookRelay'
 import { terminalEnv } from './terminal'
 import { isTerminalPermissionMode } from './terminalArgs'
-import { SESSION_ID_RE } from './validation'
+import { ANY_SESSION_ID_RE, SESSION_ID_RE } from './validation'
 
 const FILE_VERSION = 1
 const TICK_MS = 30_000
@@ -315,7 +315,7 @@ function storedAsk(value: unknown): ScheduledTaskAsk | undefined {
         .slice(0, 5)
     : []
   if (!title && !text && options.length === 0) return undefined
-  const sessionId = typeof record.sessionId === 'string' && SESSION_ID_RE.test(record.sessionId)
+  const sessionId = typeof record.sessionId === 'string' && ANY_SESSION_ID_RE.test(record.sessionId)
     ? record.sessionId
     : undefined
   return {
@@ -338,7 +338,7 @@ function storedRetry(value: unknown): ScheduledTaskRetry | undefined {
   if (typeof record.at !== 'number' || !Number.isFinite(record.at) || record.at <= 0) {
     return undefined
   }
-  const sessionId = typeof record.sessionId === 'string' && SESSION_ID_RE.test(record.sessionId)
+  const sessionId = typeof record.sessionId === 'string' && ANY_SESSION_ID_RE.test(record.sessionId)
     ? record.sessionId
     : undefined
   const reason = typeof record.reason === 'string' && record.reason

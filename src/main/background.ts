@@ -5,7 +5,7 @@ import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron
 import { IPC } from '@shared/ipc'
 import { ConfigStore } from './config'
 
-const MAX_BYTES = 8 * 1024 * 1024
+const MAX_BYTES = 20 * 1024 * 1024
 const ALLOWED_EXT = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.avif'])
 const MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -42,7 +42,7 @@ export class BackgroundService {
     if (!ALLOWED_EXT.has(ext)) throw new Error(`不支持的图片格式：${ext || '(无扩展名)'}`)
     const data = await readFile(source)
     if (data.byteLength > MAX_BYTES) {
-      throw new Error(`图片过大（${(data.byteLength / 1024 / 1024).toFixed(1)}MB），请选择 8MB 以内的图片`)
+      throw new Error(`图片过大（${(data.byteLength / 1024 / 1024).toFixed(1)}MB），请选择 20MB 以内的图片`)
     }
     const name = `background-${randomUUID()}${ext}`
     await mkdir(this.imagesDir, { recursive: true })

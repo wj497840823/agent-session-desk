@@ -18,6 +18,7 @@ import { registerIpc } from './ipc'
 import { BackgroundService, registerBackgroundIpc } from './background'
 import { AppServices } from './services'
 import { TerminalService } from './terminal'
+import { SystemMonitor } from './systemMonitor'
 import { HookRelayService } from './hookRelay'
 import { ApprovalBroker } from './approvalBroker'
 import { ScheduledTaskService } from './scheduledTasks'
@@ -34,14 +35,25 @@ import { FeishuConfigStore } from './feishuConfig'
 import { electronSecretCipher } from './feishuSecret'
 import { createSdkTransport, sdkRegisterApp } from './feishuSdk'
 import { registerFeishuIpc } from './feishuIpc'
+import { migrateLegacyUserData } from './migrateUserData'
 
-app.setName('Claude Session Desk')
-app.setPath('userData', process.env.CLAUDE_SESSION_MANAGER_USER_DATA ||
-  join(app.getPath('appData'), 'claude-session-manager'))
-if (process.platform === 'win32') app.setAppUserModelId('com.local.claude-session-manager')
+app.setName('Agent Session Desk')
+// 环境变量：新名优先，旧名（CLAUDE_SESSION_MANAGER_*）继续兼容，方便老脚本/测试不改。
+const userDataOverride =
+  process.env.AGENT_SESSION_DESK_USER_DATA ||
+  process.env.CLAUDE_SESSION_MANAGER_USER_DATA
+const dataRootOverride =
+  process.env.AGENT_SESSION_DESK_ROOT ||
+  process.env.CLAUDE_SESSION_MANAGER_ROOT
+// 未显式指定数据目录时，把更名前的 claude-session-manager 迁到 agent-session-desk，
+// 保住用户的收藏、设置和终端 profile。
+if (!userDataOverride) migrateLegacyUserData()
+app.setPath('userData', userDataOverride ||
+  join(app.getPath('appData'), 'agent-session-desk'))
+if (process.platform === 'win32') app.setAppUserModelId('com.local.agent-session-desk')
 
 const dataRoot =
-  process.env.CLAUDE_SESSION_MANAGER_ROOT ||
+  dataRootOverride ||
   join(homedir(), '.claude', 'projects')
 const config = new ConfigStore(app.getPath('userData'))
 let mainWindow: BrowserWindow | null = null
@@ -88,6 +100,9 @@ function notifyTerminalActivity(event: TerminalActivityEvent & { title: string }
 }
 
 const terminal = new TerminalService(() => mainWindow, notifyTerminalActivity)
+// 系统资源采样（CPU+内存）：驱动左下角波动图；窗口销毁期间自动静默。
+const systemMonitor = new SystemMonitor(() => mainWindow)
+systemMonitor.start()
 const hookRelay = new HookRelayService()
 const approvals = new ApprovalBroker({
   onChange: (requests) => {
@@ -307,13 +322,13 @@ function notifyBackground(): void {
   try {
     if (process.platform === 'win32') {
       tray.displayBalloon({
-        title: 'Claude Session Desk',
+        title: 'Agent Session Desk',
         content: '程序仍在后台运行，点击托盘图标可恢复窗口。',
         iconType: 'info'
       })
     } else {
       new Notification({
-        title: 'Claude Session Desk',
+        title: 'Agent Session Desk',
         body: '程序仍在后台运行，点击托盘图标可恢复窗口。'
       }).show()
     }
@@ -326,7 +341,7 @@ function applyAttention(summary: AttentionSummary): void {
   lastAttention = summary
   const count = Math.min(summary.total, 99)
   tray?.setToolTip(
-    count > 0 ? `Claude Session Desk · ${count} 个对话待查看` : 'Claude Session Desk'
+    count > 0 ? `Agent Session Desk · ${count} 个对话待查看` : 'Agent Session Desk'
   )
   const window = mainWindow
   if (!window || window.isDestroyed()) return
@@ -400,8 +415,8 @@ function createTray(): void {
   tray = new Tray(image.resize({ width: 16, height: 16 }))
   tray.setToolTip(
     lastAttention.total > 0
-      ? `Claude Session Desk · ${lastAttention.total} 个对话待查看`
-      : 'Claude Session Desk'
+      ? `Agent Session Desk · ${lastAttention.total} 个对话待查看`
+      : 'Agent Session Desk'
   )
   tray.setContextMenu(buildTrayMenu())
   tray.on('click', () => showMainWindow())
@@ -431,6 +446,7 @@ async function applySettings(settings: AppSettings): Promise<void> {
   localApiEnabled = settings.localApiEnabled
   nativeTheme.themeSource = settings.theme
   terminal.setClaudeEnv(settings.claudeEnv)
+  terminal.setHermesHome(settings.hermesHome)
   scheduledTasks.setClaudeEnv(settings.claudeEnv)
   if (minimizeToTray) createTray()
   else destroyTray()
@@ -452,7 +468,7 @@ function createWindow(): void {
     minHeight: 600,
     show: false,
     autoHideMenuBar: true,
-    title: 'Claude Session Desk',
+    title: 'Agent Session Desk',
     ...(windowIcon && !windowIcon.isEmpty() ? { icon: windowIcon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
@@ -500,10 +516,15 @@ function createWindow(): void {
     notifyBackground()
   })
 
+  const terminalRenderer = process.env.CSM_TERMINAL_RENDERER?.trim()
   if (process.env.ELECTRON_RENDERER_URL) {
-    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+    const url = new URL(process.env.ELECTRON_RENDERER_URL)
+    if (terminalRenderer) url.searchParams.set('terminalRenderer', terminalRenderer)
+    void mainWindow.loadURL(url.toString())
   } else {
-    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'), {
+      query: terminalRenderer ? { terminalRenderer } : undefined
+    })
   }
 }
 
@@ -534,6 +555,7 @@ if (!gotSingleInstanceLock) {
     localApiEnabled = settings.localApiEnabled
     nativeTheme.themeSource = settings.theme
     terminal.setClaudeEnv(settings.claudeEnv)
+    terminal.setHermesHome(settings.hermesHome)
     scheduledTasks.setClaudeEnv(settings.claudeEnv)
     registerIpc(
       services,
@@ -612,6 +634,7 @@ app.on('before-quit', (event) => {
   quitCleanupStarted = true
   triggerService?.dispose()
   approvals.dispose()
+  systemMonitor.dispose()
   void syncLocalApi()
   scheduledTasks.dispose()
   terminal.dispose()

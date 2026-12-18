@@ -6,6 +6,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { spawn, type IPty } from 'node-pty'
 import type { BrowserWindow } from 'electron'
 import type {
+  AgentEngine,
   TerminalActivityEvent,
   TerminalExitEvent,
   TerminalStartOptions,
@@ -14,22 +15,13 @@ import type {
 import { IPC } from '@shared/ipc'
 import { TerminalActivityTracker, stripAnsi } from './terminalActivity'
 import type { TerminalActivity } from './terminalActivity'
-import { buildHookSettings, hookEventToActivity, permissionHookOutput } from './hookActivity'
+import { hookEventToActivity, permissionHookOutput } from './hookActivity'
 import type { HookRelayLike } from './hookRelay'
 import { approvalInputFromHook, type ApprovalBroker } from './approvalBroker'
 import type { ParsedClaudeAsk } from './ask'
 import { askFromStopHookEvent } from './transcriptAsk'
-import {
-  buildClaudeLaunch,
-  CLAUDE_CLI_HINT,
-  resolveClaudeLauncher
-} from './claudeCli'
-import {
-  buildClaudeTerminalArgs,
-  INTERACTIVE_ASK_INSTRUCTION,
-  normalizeTerminalOptions
-} from './terminalArgs'
-import { isPathInside } from './validation'
+import { normalizeTerminalOptions } from './terminalArgs'
+import { getAdapter } from './agents'
 import type { FileScope } from './files'
 
 function errorMessage(error: unknown): string {
@@ -38,102 +30,12 @@ function errorMessage(error: unknown): string {
 
 export const AWAY_APPROVAL_TIMEOUT_MS = 55 * 60_000
 
-function findGitBash(): string | undefined {
-  const configured = process.env.CLAUDE_CODE_GIT_BASH_PATH
-  if (configured && existsSync(configured)) return configured
-
-  const candidates = [
-    process.env.ProgramFiles
-      ? join(process.env.ProgramFiles, 'Git', 'bin', 'bash.exe')
-      : '',
-    process.env['ProgramFiles(x86)']
-      ? join(process.env['ProgramFiles(x86)'], 'Git', 'bin', 'bash.exe')
-      : '',
-    process.env.LOCALAPPDATA
-      ? join(process.env.LOCALAPPDATA, 'Programs', 'Git', 'bin', 'bash.exe')
-      : ''
-  ].filter(Boolean)
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate
-  }
-
-  try {
-    const output = execFileSync('where.exe', ['bash.exe'], {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: 2000
-    })
-    const found = output
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line.toLowerCase().endsWith('bash.exe'))
-    if (found && existsSync(found)) return found
-  } catch {
-    // Git Bash is optional.
-  }
-  return undefined
-}
-
-export function terminalEnv(): Record<string, string> {
-  const env: Record<string, string> = {}
-  for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined) env[key] = value
-  }
-  delete env.ELECTRON_RUN_AS_NODE
-  // Never inherit the parent Claude Code session identity. Otherwise the
-  // embedded CLI believes it is a child session and disables transcripts.
-  delete env.CLAUDECODE
-  delete env.CLAUDE_CODE_CHILD_SESSION
-  delete env.CLAUDE_CODE_SESSION_ID
-  delete env.CLAUDE_CODE_PARENT_SESSION_ID
-  delete env.CLAUDE_CODE_SESSION_ATTENDED
-  delete env.CLAUDE_CODE_MESSAGING_SOCKET
-  delete env.CLAUDE_CODE_MESSAGING_TOKEN
-  delete env.CLAUDE_CODE_ENTRYPOINT
-  delete env.CLAUDE_CODE_EXECPATH
-  // Effort is chosen per terminal; never let a parent session pin it.
-  delete env.CLAUDE_CODE_EFFORT_LEVEL
-  env.CLAUDE_CODE_FORCE_SESSION_PERSISTENCE = '1'
-  // Claude's simulated cursor leaves the real cursor parked on the status
-  // line. xterm anchors IME composition to that real cursor, so use Claude's
-  // native cursor to keep the candidate window beside the input caret.
-  env.CLAUDE_CODE_NATIVE_CURSOR = '1'
-
-  if (process.platform === 'win32') {
-    const gitBash = findGitBash()
-    if (gitBash) env.CLAUDE_CODE_GIT_BASH_PATH = gitBash
-  }
-
-  // Apps launched from Finder/Dock get a minimal PATH. Add the common
-  // macOS install locations so claude and its node runtime stay reachable.
-  if (process.platform === 'darwin') {
-    const extra = [
-      '/opt/homebrew/bin',
-      '/usr/local/bin',
-      join(homedir(), '.local', 'bin'),
-      join(homedir(), '.bun', 'bin')
-    ]
-    const current = (env.PATH ?? '').split(':').filter(Boolean)
-    const missing = extra.filter((dir) => !current.includes(dir))
-    if (missing.length > 0) env.PATH = [...missing, ...current].join(':')
-  }
-
-  env.TERM = 'xterm-256color'
-  env.COLORTERM = 'truecolor'
-  // Hook relay traffic goes to loopback; never let a configured proxy carry it.
-  const existingNoProxy = env.NO_PROXY ?? env.no_proxy ?? ''
-  const noProxy = [...new Set(
-    [...existingNoProxy.split(',').map((item) => item.trim()), '127.0.0.1', 'localhost']
-      .filter(Boolean)
-  )].join(',')
-  env.NO_PROXY = noProxy
-  env.no_proxy = noProxy
-  return env
-}
+export { terminalEnv } from './terminalEnv'
 
 export class TerminalService {
   private readonly sessions = new Map<string, IPty>()
   private readonly sessionIds = new Map<string, string>()
+  private readonly engines = new Map<string, AgentEngine>()
   private readonly activities = new Map<string, TerminalActivityTracker>()
   private readonly hookPhases = new Map<string, TerminalActivity>()
   private readonly titles = new Map<string, string>()
@@ -152,6 +54,7 @@ export class TerminalService {
   }) => void) | null = null
   private onPtyExit: ((ptyId: string) => void) | null = null
   private claudeEnv: Record<string, string> = {}
+  private hermesHome = ''
 
   getFileContext(sessionId: string): FileScope | undefined {
     return this.fileContexts.get(sessionId)
@@ -191,6 +94,11 @@ export class TerminalService {
     this.claudeEnv = { ...env }
   }
 
+  /** 设置面板里填写的 Hermes 数据目录；启动 Hermes 终端时作为 HERMES_HOME。 */
+  setHermesHome(path: string): void {
+    this.hermesHome = path ?? ''
+  }
+
   hasSession(sessionId: string): boolean {
     for (const value of this.sessionIds.values()) {
       if (value === sessionId) return true
@@ -227,45 +135,40 @@ export class TerminalService {
       return { ok: false, message: `无法访问项目文件夹：${errorMessage(error)}` }
     }
 
-    const claudeDir = resolve(homedir(), '.claude')
-    if (cwd === claudeDir || isPathInside(claudeDir, cwd)) {
-      return { ok: false, message: '不能把 Claude 配置目录作为项目文件夹' }
-    }
-
     if (options.sessionId && this.scheduledSessionGuard?.(options.sessionId)) {
       return { ok: false, message: '该会话正在被定时任务使用，请等待运行结束后再打开' }
     }
 
+    const adapter = getAdapter(options.engine)
+    const startError = adapter.validateStart?.(cwd)
+    if (startError) return { ok: false, message: startError }
+
     const ptyId = randomUUID()
     const sessionId = options.sessionId ?? options.newSessionId
-    const hookUrl = this.hookRelay?.urlFor(ptyId) ?? null
+    // 只有支持 hooks 的引擎才挂 relay；其余引擎走 PTY 输出解析回退。
+    const hookUrl = adapter.describe().supportsHooks
+      ? this.hookRelay?.urlFor(ptyId) ?? null
+      : null
 
-    let args: string[]
-    try {
-      args = buildClaudeTerminalArgs(options, {
-        appendSystemPrompt: INTERACTIVE_ASK_INSTRUCTION,
-        ...(hookUrl ? { settingsJson: JSON.stringify(buildHookSettings(hookUrl)) } : {})
-      })
-    } catch (error) {
-      return { ok: false, message: errorMessage(error) }
-    }
-
-    const launcher = resolveClaudeLauncher()
-    if (!launcher.resolved) {
-      return { ok: false, message: CLAUDE_CLI_HINT }
-    }
+const plan = adapter.planLaunch({
+      options,
+      cwd,
+      hookUrl,
+      extraEnv: this.claudeEnv,
+      hermesHome: this.hermesHome
+    })
+    if (!plan.ok) return { ok: false, message: plan.message }
 
     try {
-      if (hookUrl && sessionId) {
+      if (plan.useHooks && hookUrl && sessionId) {
         this.hookRelay?.register(ptyId, (event) => this.handleHookEvent(ptyId, sessionId, event))
       }
-      const launch = buildClaudeLaunch(launcher.command, args)
-      const child = spawn(launch.file, launch.args, {
+      const child = spawn(plan.file, plan.args, {
         name: 'xterm-256color',
         cols: options.cols,
         rows: options.rows,
         cwd,
-        env: { ...terminalEnv(), ...this.claudeEnv },
+        env: plan.env,
         useConpty: true,
         // The system ConPTY can consume the synchronized-output probe and
         // forward a frame's end marker before its buffered screen writes.
@@ -273,6 +176,7 @@ export class TerminalService {
       })
 
       this.sessions.set(ptyId, child)
+      this.engines.set(ptyId, adapter.id)
       if (sessionId) this.sessionIds.set(ptyId, sessionId)
       if (sessionId) this.fileContexts.set(sessionId, { sessionId, cwd })
       if (options.title) this.titles.set(ptyId, options.title)
@@ -281,7 +185,7 @@ export class TerminalService {
           onChange: (activity) => {
             const event: TerminalActivityEvent = { ptyId, sessionId, activity }
             this.send(IPC.terminalActivity, event)
-            this.onActivity?.({ ...event, title: this.titles.get(ptyId) ?? 'Claude 对话' })
+            this.onActivity?.({ ...event, title: this.titles.get(ptyId) ?? plan.label })
           }
         }))
       }
@@ -293,6 +197,7 @@ export class TerminalService {
       child.onExit(({ exitCode, signal }) => {
         this.releasePty(ptyId)
         this.titles.delete(ptyId)
+        this.engines.delete(ptyId)
         this.sessions.delete(ptyId)
         this.sessionIds.delete(ptyId)
         const event: TerminalExitEvent = { ptyId, exitCode, signal }
@@ -304,10 +209,10 @@ export class TerminalService {
       this.releasePty(ptyId)
       const detail = errorMessage(error)
       const hint =
-        /code:\s*2|ENOENT|not found/i.test(detail) ? ` ${CLAUDE_CLI_HINT}` : ''
+        /code:\s*2|ENOENT|not found/i.test(detail) ? ` ${adapter.describe().cliHint}` : ''
       return {
         ok: false,
-        message: `启动 Claude 终端失败：${detail}（CLI: ${launcher.command}）${hint}`
+        message: `启动 ${adapter.describe().label} 终端失败：${detail}${hint}`
       }
     }
   }
@@ -463,7 +368,7 @@ export class TerminalService {
       this.stopping.set(ptyId, operation)
       return operation
     } else {
-      child.kill()
+      try { child.kill() } catch { /* process may already have exited */ }
       this.sessions.delete(ptyId)
       this.sessionIds.delete(ptyId)
       this.releasePty(ptyId)

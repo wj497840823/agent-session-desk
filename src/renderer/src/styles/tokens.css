@@ -122,6 +122,13 @@
   --bg: transparent;
 }
 
+/* 模糊背景单独提升为合成层并限制重绘范围，避免终端滚动时反复光栅化整屏模糊。 */
+.app-background {
+  will-change: filter;
+  contain: layout paint;
+  transform: translateZ(0);
+}
+
 :root.has-background[data-theme='light'],
 :root.has-background:not([data-theme='dark']) {
   --panel: rgba(255, 255, 255, 0.72);

@@ -52,6 +52,15 @@ export function formatUsageCost(value: number | null): string | null {
   return `$${value.toFixed(2)}`
 }
 
+/** 人类可读的字节数：980B / 3.2MB / 1.4GB。 */
+export function formatBytes(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0B'
+  if (value < 1024) return `${Math.round(value)}B`
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(value >= 100 * 1024 ? 0 : 1).replace(/\.0$/, '')}KB`
+  if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(value >= 100 * 1024 * 1024 ? 0 : 1).replace(/\.0$/, '')}MB`
+  return `${(value / (1024 * 1024 * 1024)).toFixed(1).replace(/\.0$/, '')}GB`
+}
+
 /** True when two session-usage snapshots would render the same header. */
 export function sameUsage(
   left: SessionUsage | null,

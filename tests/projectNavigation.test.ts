@@ -9,7 +9,7 @@ const snapshot: Snapshot = {
   transcriptCount: 2, historyOnlyCount: 0,
   projects: ['p1', 'p2'].map((key) => ({
     key, name: key, path: `E:/${key}`, sessionCount: 1,
-    transcriptCount: 1, historyCount: 0, lastActivity: 1
+    transcriptCount: 1, historyCount: 0, lastActivity: 1, sizeBytes: 0
   })),
   sessions: ['p1', 'p2'].map((key) => ({
     key: `${key}/s`, id: key, projectKey: key, projectPath: `E:/${key}`,

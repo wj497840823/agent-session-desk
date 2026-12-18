@@ -17,6 +17,7 @@ import {
   type ClaudeMdTemplate,
   type FeishuQrInfo,
   type FeishuStatus,
+  type HermesPathInfo,
   type LocalApiInfo,
   type SessionClickAction,
   type TerminalPermissionMode
@@ -39,7 +40,7 @@ const PERMISSION_OPTIONS: Array<{
   value: TerminalPermissionMode
   label: string
 }> = [
-  { value: 'follow', label: '跟随 Claude 设置' },
+  { value: 'follow', label: '跟随引擎设置（Claude/Hermes 各自默认）' },
   { value: 'manual', label: 'manual — 逐次询问' },
   { value: 'auto', label: 'auto — 自动判断' },
   { value: 'acceptEdits', label: 'acceptEdits — 自动接受编辑' },
@@ -147,6 +148,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
   const [feishuMessage, setFeishuMessage] = useState('')
   const [feishuQr, setFeishuQr] = useState<FeishuQrInfo | null>(null)
   const [feishuQrImage, setFeishuQrImage] = useState('')
+  const [hermesPathInfo, setHermesPathInfo] = useState<HermesPathInfo | null>(null)
   const refreshing = useStore((state) => state.refreshing)
   const dialogRef = useDialog(open, () => closeSettings())
   const openClaudeMdEditor = useStore((state) => state.openClaudeMdEditor)
@@ -178,7 +180,27 @@ export default function SettingsDialog(): React.JSX.Element | null {
     const settings = useStore.getState().snapshot?.settings ?? DEFAULT_APP_SETTINGS
     setDraft(settings)
     setClaudeEnvText(formatClaudeEnvText(settings.claudeEnv))
+    setHermesPathInfo(null)
   }, [open])
+
+  // Hermes 数据目录输入时（含选择目录）延迟校验 state.db 是否真的存在
+  useEffect(() => {
+    if (!open) return undefined
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void window.api.getHermesPathInfo(draft.hermesHome)
+        .then((info) => {
+          if (!cancelled) setHermesPathInfo(info)
+        })
+        .catch(() => {
+          if (!cancelled) setHermesPathInfo(null)
+        })
+    }, 250)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [open, draft.hermesHome])
 
   useEffect(() => {
     if (!open) return undefined
@@ -601,7 +623,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
             <aside className="settings-sidebar">
               <div className="settings-sidebar-head">
                 <strong>设置</strong>
-                <small>Claude Session Desk</small>
+                <small>Agent Session Desk</small>
               </div>
               <nav className="settings-nav" aria-label="设置分类">
                 {SETTINGS_TABS.map((tab) => {
@@ -656,7 +678,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
                           <span className="settings-option-text">
                             <strong>关闭窗口时隐藏到托盘</strong>
                             <small>
-                              开启后，点窗口的 × 会隐藏到系统托盘，Claude 对话继续运行。最小化仍保留任务栏图标；需要从托盘菜单退出。
+                              开启后，点窗口的 × 会隐藏到系统托盘，对话继续运行。最小化仍保留任务栏图标；需要从托盘菜单退出。
                             </small>
                           </span>
                         </label>
@@ -691,6 +713,27 @@ export default function SettingsDialog(): React.JSX.Element | null {
                             <strong>飞书接管交互审批</strong>
                             <small>
                               开启后，交互式会话的权限确认、完成通知与提问会发到已绑定的飞书；关闭时保持原有应用内提示。
+                            </small>
+                          </span>
+                        </label>
+                      </div>
+                    </section>
+
+                    <section className="settings-card">
+                      <div className="settings-card-head">
+                        <h3>侧栏</h3>
+                      </div>
+                      <div className="settings-option-list">
+                        <label className="settings-option">
+                          <input
+                            type="checkbox"
+                            checked={draft.loadActiveSessions}
+                            onChange={(event) => update('loadActiveSessions', event.target.checked)}
+                          />
+                          <span className="settings-option-text">
+                            <strong>显示活动会话列表</strong>
+                            <small>
+                              默认关闭。开启后左侧栏显示全部活动会话的扁平列表；项目树、收藏、定时任务不受此开关影响。
                             </small>
                           </span>
                         </label>
@@ -749,7 +792,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
                     <section className="settings-card">
                       <div className="settings-card-head">
                         <h3>全局背景图</h3>
-                        <p>支持 PNG/JPG/WebP/GIF/AVIF，8MB 以内。保存设置后立即生效。</p>
+                        <p>支持 PNG/JPG/WebP/GIF/AVIF，20MB 以内。保存设置后立即生效。</p>
                       </div>
                       <div className="settings-card-body">
                         <div className="settings-background-row">
@@ -1158,6 +1201,47 @@ export default function SettingsDialog(): React.JSX.Element | null {
                             }}
                           />
                         </label>
+                      </div>
+                    </section>
+
+                    <section className="settings-card">
+                      <div className="settings-card-head">
+                        <h3>Hermes 数据目录</h3>
+                        <p>
+                          每个用户的 Hermes 数据目录可能不同（如 ~/.hermes/profiles/&lt;名称&gt;）。留空使用默认
+                          ~/.hermes；填写后既用于读取历史会话，也作为启动 Hermes 时的 HERMES_HOME。
+                        </p>
+                      </div>
+                      <div className="settings-card-body">
+                        <div className="settings-path-row">
+                          <input
+                            className="settings-path-input"
+                            value={draft.hermesHome}
+                            maxLength={1000}
+                            placeholder="默认 ~/.hermes（可填目录或 state.db 完整路径）"
+                            spellCheck={false}
+                            onChange={(event) => update('hermesHome', event.target.value)}
+                          />
+                          <button
+                            type="button"
+                            className="btn"
+                            disabled={saving}
+                            onClick={() => {
+                              void window.api.pickFolder().then((result) => {
+                                if (result.ok && result.path) update('hermesHome', result.path)
+                              })
+                            }}
+                          >
+                            选择目录…
+                          </button>
+                        </div>
+                        <small className="dialog-hint" role="status" aria-live="polite">
+                          {hermesPathInfo
+                            ? hermesPathInfo.exists
+                              ? `已找到 ${hermesPathInfo.dbPath}`
+                              : `未找到 ${hermesPathInfo.dbPath}，请检查路径`
+                            : '正在检查 Hermes 数据目录…'}
+                        </small>
                       </div>
                     </section>
 

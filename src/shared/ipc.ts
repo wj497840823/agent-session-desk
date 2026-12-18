@@ -83,7 +83,7 @@ export const IPC = {
   backgroundRead: 'background:read',
   backgroundClear: 'background:clear',
   dataChanged: 'data:changed',
-  feishuStatus: 'feishu:status',
+feishuStatus: 'feishu:status',
   feishuUpdate: 'feishu:update',
   feishuBindReset: 'feishu:bind-reset',
   feishuTest: 'feishu:test',
@@ -92,5 +92,9 @@ export const IPC = {
   feishuOpenUrl: 'feishu:open-url',
   feishuStatusChanged: 'feishu:status-changed',
   feishuQrChanged: 'feishu:qr-changed',
-  sessionRefreshInterest: 'session:refresh-interest'
+  sessionRefreshInterest: 'session:refresh-interest',
+  agentsList: 'agents:list',
+  hermesSessionsList: 'hermes-sessions:list',
+  hermesPathInfo: 'hermes-sessions:path-info',
+  systemStats: 'system:stats'
 } as const

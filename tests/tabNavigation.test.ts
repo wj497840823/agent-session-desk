@@ -12,7 +12,7 @@ it('falls back to the nearest remaining tab and leaves an unaffected active tab 
 
 it('anchors a new conversation by project path until its transcript is indexed', () => {
   const snapshot: Snapshot = {
-    projects: [{ key: 'demo', name: 'demo', path: 'E:/Demo', sessionCount: 0, transcriptCount: 0, historyCount: 0, lastActivity: 0 }],
+    projects: [{ key: 'demo', name: 'demo', path: 'E:/Demo', sessionCount: 0, transcriptCount: 0, historyCount: 0, lastActivity: 0, sizeBytes: 0 }],
     sessions: [], dataRoot: '', dataRootExists: true, historyFileExists: false,
     transcriptCount: 0, historyOnlyCount: 0, scannedAt: 1, skippedFiles: 0, settings: DEFAULT_APP_SETTINGS
   }

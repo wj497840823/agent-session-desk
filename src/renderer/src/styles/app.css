@@ -46,6 +46,81 @@
   font-weight: 400;
 }
 
+/* ===== 顶层 Agent 切换条 ===== */
+.agent-switcher {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  margin-left: 10px;
+}
+.agent-pill {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.agent-pill:hover {
+  background: var(--panel-2);
+}
+.agent-pill.on {
+  background: var(--panel-2);
+  color: var(--text);
+  border-color: var(--border);
+}
+.agent-pill-ico {
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  font-weight: 800;
+  flex: 0 0 auto;
+}
+.agent-pill-ico.claude {
+  background: rgba(217, 119, 87, 0.18);
+  color: #e8956f;
+}
+.agent-pill-ico.hermes {
+  background: rgba(139, 92, 246, 0.2);
+  color: #b79cff;
+}
+.agent-pill-live {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 6px rgba(74, 222, 128, 0.7);
+  flex: 0 0 auto;
+}
+.agent-pill-cnt {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+  padding: 1px 6px;
+  border-radius: 8px;
+}
+.agent-pill.on .agent-pill-cnt.hermes,
+.agent-pill.on.hermes .agent-pill-cnt {
+  color: #b79cff;
+  background: rgba(139, 92, 246, 0.15);
+}
+.agent-pill.on.claude .agent-pill-cnt {
+  color: #e8956f;
+  background: rgba(217, 119, 87, 0.15);
+}
+
 .search-box {
   flex: 1;
   min-width: 0;
@@ -89,6 +164,19 @@
   color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
+}
+/* 窄窗口：收紧顶栏间距并隐藏副标题，避免 Agent 切换条与离开模式按钮同时存在时横向溢出。 */
+@media (max-width: 1100px) {
+  .topbar {
+    gap: 10px;
+    padding: 0 12px;
+  }
+  .brand-sub {
+    display: none;
+  }
+  .agent-switcher {
+    margin-left: 0;
+  }
 }
 .attention-chip {
   display: flex;
@@ -261,10 +349,40 @@
   width: var(--rail-width, 320px);
   min-width: 0;
   min-height: 0;
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   background: var(--bg);
   border-right: 1px solid var(--border);
   padding: 10px 8px;
+}
+/* 导航（活动会话/运行中等）固定在顶部，不参与滚动。 */
+.rail-fixed {
+  flex: 0 0 auto;
+}
+/* 项目与历史会话区独立滚动，避免整栏带着导航一起滚。 */
+.rail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+/* 侧栏滚动条：纤细，悬停时略加深以便抓握。 */
+.rail-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.rail-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.rail-scroll::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 30%, transparent);
+  border-radius: 3px;
+}
+.rail-scroll:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 50%, transparent);
+}
+.rail-scroll::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
 }
 .rail-nav {
   display: flex;
@@ -368,6 +486,7 @@
 .rail-add-project {
   width: 22px;
   height: 22px;
+  padding: 0;
   display: grid;
   place-items: center;
   border: 1px solid var(--border);
@@ -426,6 +545,7 @@
   opacity: 0;
   width: 26px;
   height: 26px;
+  margin-right: 2px;
   display: grid;
   place-items: center;
   border: 0;
@@ -470,6 +590,24 @@
   max-height: min(38vh, 340px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+/* 子项目会话列表：滚动条与外层 .rail-scroll 同宽（6px 细条）。 */
+.embedded-sessions .session-list::-webkit-scrollbar {
+  width: 6px;
+}
+.embedded-sessions .session-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+.embedded-sessions .session-list::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 30%, transparent);
+  border-radius: 3px;
+}
+.embedded-sessions .session-list:hover::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--muted) 50%, transparent);
+}
+.embedded-sessions .session-list::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--muted) 70%, transparent);
 }
 .embedded-sessions .session-row {
   padding: 7px 5px 7px 8px;
@@ -552,6 +690,12 @@
   margin-left: 2px;
   color: var(--warning);
   font-size: 9.5px;
+}
+.rail-project-size {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 10px;
+  opacity: 0.75;
 }
 .column-head-meta {
   display: flex;
@@ -704,6 +848,26 @@
   font-family: Consolas, monospace;
   font-size: 11.5px;
   word-break: break-all;
+}
+.settings-path-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.settings-path-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: Consolas, monospace;
+  font-size: 11.5px;
+}
+.settings-path-input:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
 }
 
 .session-column {
@@ -1948,6 +2112,16 @@
   font-weight: 700;
   text-align: center;
 }
+.terminal-tab-engine {
+  flex: 0 0 auto;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 14px;
+}
 .terminal-tab-letter.approval {
   color: var(--warning);
 }
@@ -2199,6 +2373,7 @@
   min-height: 0;
   padding: 6px 8px;
   overflow: hidden;
+  contain: layout paint;
   background: var(--bg);
 }
 .terminal-body .xterm {
@@ -3671,4 +3846,133 @@
   .settings-dialog .settings-sliders {
     grid-template-columns: 1fr;
   }
+}
+
+/* ===== Hermes 会话恢复对话框 ===== */
+.hermes-sessions-dialog {
+  width: min(560px, 92vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+}
+.hermes-session-list {
+  flex: 1;
+  min-height: 120px;
+  max-height: 52vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0;
+}
+.hermes-session-empty {
+  color: var(--muted);
+  font-size: 13px;
+  padding: 18px 6px;
+  text-align: center;
+}
+.hermes-session-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.hermes-session-item:hover {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border-color: var(--accent);
+}
+.hermes-session-title {
+  font-size: 13px;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hermes-session-meta {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+/* ===== 新建对话弹窗：引擎徽标（只读） ===== */
+.engine-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.engine-badge small {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+/* ===== 左下角系统资源条（左 CPU / 右 内存） ===== */
+.sys-metrics {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  /* 上下居中：与上方分隔线、窗口底边等距（底部 10px 由 .rail 的 padding 提供） */
+  padding: 10px 9px 0;
+  border-top: 1px solid var(--border);
+  cursor: default;
+}
+.sys-metric {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.sys-metric-cpu {
+  --metric-color: var(--warning);
+}
+.sys-metric-memory {
+  --metric-color: var(--accent);
+}
+.sys-metric.high {
+  --metric-color: var(--danger);
+}
+.sys-percent {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--metric-color);
+  font-variant-numeric: tabular-nums;
+}
+.sys-label {
+  font-size: 10px;
+  line-height: 1;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.sys-spark {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+  height: 12px;
+}
+.sys-line {
+  fill: none;
+  stroke: var(--metric-color);
+  stroke-width: 1.25;
+  vector-effect: non-scaling-stroke;
+  stroke-linejoin: round;
+}
+.sys-area {
+  fill: color-mix(in srgb, var(--metric-color) 16%, transparent);
+  stroke: none;
 }

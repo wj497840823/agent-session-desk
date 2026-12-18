@@ -138,7 +138,7 @@ def splash(icon: Image.Image) -> Image.Image:
     icon_small = icon.resize((96, 96), Image.LANCZOS)
     image.paste(icon_small, (48, 66), icon_small)
     draw = ImageDraw.Draw(image)
-    draw.text((168, 78), "Claude Session Desk", font=load_font(34, bold=True), fill=(248, 250, 252))
+    draw.text((168, 78), "Agent Session Desk", font=load_font(34, bold=True), fill=(248, 250, 252))
     draw.text((170, 126), "会话工作台", font=load_font(18, chinese=True), fill=(203, 213, 225))
     draw.rounded_rectangle([170, 162, 240, 165], radius=2, fill=(34, 211, 238))
     draw.text(

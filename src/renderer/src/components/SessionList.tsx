@@ -125,7 +125,7 @@ export default function SessionList({ embedded = false, listView }: SessionListP
   useEffect(() => {
     const row = activeRowRef.current
     if (!row) return
-    const rail = row.closest<HTMLElement>('.rail')
+    const rail = row.closest<HTMLElement>('.rail-scroll') ?? row.closest<HTMLElement>('.rail')
     const list = row.closest<HTMLElement>('.embedded-sessions .session-list')
     if (!rail && !list) {
       row.scrollIntoView({ block: 'nearest' })

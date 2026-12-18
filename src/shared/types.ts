@@ -71,6 +71,12 @@ export interface ClaudeMdMergeResult {
 }
 
 export interface AppSettings {
+  /**
+   * 是否显示左侧"活动会话"扁平列表。
+   * 默认关闭：项目树里已能看到各项目会话，这个全量列表冗余；
+   * 收藏、定时任务、项目不受影响（扫描始终进行）。
+   */
+  loadActiveSessions: boolean
   minimizeToTray: boolean
   desktopNotifications: boolean
   awayMode: boolean
@@ -91,9 +97,15 @@ export interface AppSettings {
   terminalOpacity: number
   /** Extra environment variables for newly launched Claude terminals and tasks. */
   claudeEnv: Record<string, string>
+  /**
+   * Hermes 数据目录（扫描 state.db 用，启动 Hermes 时作为 HERMES_HOME）。
+   * 空字符串表示默认 ~/.hermes；也接受直接填写 state.db 的完整路径。
+   */
+  hermesHome: string
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
+  loadActiveSessions: false,
   minimizeToTray: true,
   desktopNotifications: true,
   awayMode: false,
@@ -108,11 +120,14 @@ export const DEFAULT_APP_SETTINGS: AppSettings = {
   backgroundBlur: 0,
   backgroundDim: 30,
   terminalOpacity: 100,
-  claudeEnv: {}
+  claudeEnv: {},
+  hermesHome: ''
 }
 
 export interface TerminalStartOptions {
   cwd: string
+  /** 会话引擎；缺省为 claude（向后兼容旧调用方）。 */
+  engine?: AgentEngine
   sessionId?: string | null
   newSessionId?: string
   forkFromSessionId?: string
@@ -121,6 +136,67 @@ export interface TerminalStartOptions {
   effort?: TerminalEffort
   cols: number
   rows: number
+}
+
+/** 可接入的 Agent 引擎。新增引擎时在此追加字面量并注册对应 adapter。 */
+export type AgentEngine = 'claude' | 'hermes'
+
+export const AGENT_ENGINES: AgentEngine[] = ['claude', 'hermes']
+
+export function isAgentEngine(value: unknown): value is AgentEngine {
+  return value === 'claude' || value === 'hermes'
+}
+
+/** 引擎对应的对话名词，用于 UI 文案（如"Claude 对话"/"Hermes 对话"）。 */
+export function agentNoun(engine: AgentEngine | undefined): string {
+  return engine === 'hermes' ? 'Hermes' : 'Claude'
+}
+
+export interface AgentDescriptor {
+  id: AgentEngine
+  /** 展示名，如 "Claude Code"。 */
+  label: string
+  /** 标签页角标单字符，如 "C"。 */
+  badge: string
+  /** 是否支持 hooks 精确状态上报（Hermes 走终端输出回退）。 */
+  supportsHooks: boolean
+  /** 是否支持列出历史会话以便恢复。 */
+  supportsResumeList: boolean
+  /** CLI 未安装时给用户的提示。 */
+  cliHint: string
+  /** 主进程是否找到了对应 CLI。 */
+  available: boolean
+}
+
+/** Hermes 历史会话摘要（读自 ~/.hermes/state.db）。 */
+export interface HermesSessionSummary {
+  id: string
+  title: string | null
+  /** 会话工作目录；数据库为空时回退到当前用户主目录。 */
+  cwd: string
+  startedAt: number
+  messageCount: number
+  preview: string | null
+}
+
+/** Hermes 数据目录解析结果（设置面板校验扫描路径用）。 */
+export interface HermesPathInfo {
+  /** 解析后的 Hermes 主目录（HERMES_HOME）。 */
+  home: string
+  /** 解析后的 state.db 完整路径。 */
+  dbPath: string
+  exists: boolean
+}
+
+/** 系统资源采样点（左下角波动图数据源）：CPU 利用率 + 内存占用。 */
+export interface SystemStats {
+  /** 0-100，采样窗口内平均 CPU 利用率（全核合计）。 */
+  cpuPercent: number
+  /** 0-100，已用内存百分比。 */
+  usedPercent: number
+  usedBytes: number
+  totalBytes: number
+  timestamp: number
 }
 
 export type TerminalActivity = 'working' | 'idle' | 'approval' | 'background'
@@ -437,6 +513,8 @@ export interface ProjectSummary {
   transcriptCount: number
   historyCount: number
   lastActivity: number
+  /** 该项目所有会话 transcript 文件的总字节数。 */
+  sizeBytes: number
 }
 
 export interface SessionSummary {
@@ -694,6 +772,7 @@ export interface ClaudeViewApi {
   onTerminalData(callback: (event: TerminalDataEvent) => void): () => void
   onTerminalExit(callback: (event: TerminalExitEvent) => void): () => void
   onTerminalActivity(callback: (event: TerminalActivityEvent) => void): () => void
+  onSystemStats(callback: (stats: SystemStats) => void): () => void
   onFocusSession(callback: (sessionId: string) => void): () => void
   captureScreenshot(context: FileContext): Promise<Attachment[]>
   onScreenshotTrigger(callback: () => void): () => void
@@ -718,6 +797,9 @@ export interface ClaudeViewApi {
   ignoreScheduledAsk(id: string): Promise<ActionResult>
   getUsageSummary(): Promise<UsageSummary>
   getLocalApiInfo(): Promise<LocalApiInfo>
+  listAgents(): Promise<AgentDescriptor[]>
+  listHermesSessions(limit?: number): Promise<HermesSessionSummary[]>
+  getHermesPathInfo(configured?: string): Promise<HermesPathInfo>
   listScheduledTaskRuns(id: string): Promise<ScheduledTaskRun[]>
   readScheduledTaskLog(id: string, runId: string): Promise<ScheduledTaskLog>
   activeScheduledTaskRun(id: string): Promise<ScheduledTaskActiveRun | null>

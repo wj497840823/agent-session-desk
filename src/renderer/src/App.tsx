@@ -154,6 +154,30 @@ export default function App(): React.JSX.Element {
   }, [])
 
   useEffect(() => {
+    void window.api.listAgents()
+      .then((agents) => useStore.getState().setAgents(agents))
+      .catch(() => undefined)
+  }, [])
+
+  // Hermes 会话库：启动加载一次；每次切到 Hermes 视图或改了数据目录时刷新。
+  useEffect(() => {
+    const loadHermesSessions = (): void => {
+      void window.api.listHermesSessions(40)
+        .then((items) => useStore.getState().setHermesSessions(items))
+        .catch(() => undefined)
+    }
+    loadHermesSessions()
+    return useStore.subscribe((state, prev) => {
+      const enteredHermes = state.activeAgent === 'hermes' && prev.activeAgent !== 'hermes'
+      const homeChanged =
+        state.snapshot?.settings.hermesHome !== prev.snapshot?.settings.hermesHome
+      if (enteredHermes || homeChanged) {
+        loadHermesSessions()
+      }
+    })
+  }, [])
+
+  useEffect(() => {
     const offActivity = window.api.onTerminalActivity((event) => {
       if (!event.sessionId) return
       const state = useStore.getState()

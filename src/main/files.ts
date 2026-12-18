@@ -7,6 +7,7 @@ import { clipboard, dialog, nativeImage, shell, type BrowserWindow } from 'elect
 import type { ActionResult, Attachment, ClipboardPaste, FileContext } from '@shared/types'
 import { parseFileReference } from '@shared/fileReferences'
 import { ProjectFileIndex } from './projectFileIndex'
+import { ANY_SESSION_ID_RE } from './validation'
 
 export interface FileScope { sessionId: string; cwd: string }
 type StoredAttachment = Attachment & { hidden?: boolean }
@@ -43,7 +44,7 @@ export class FileService {
   }
 
   private directory(scope: FileScope): string {
-    if (!/^[a-f\d-]{36}$/i.test(scope.sessionId)) throw new Error('非法会话标识')
+    if (!ANY_SESSION_ID_RE.test(scope.sessionId)) throw new Error('非法会话标识')
     return join(this.userData, 'attachments', scope.sessionId)
   }
 

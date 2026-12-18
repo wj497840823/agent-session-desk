@@ -88,6 +88,7 @@ export class Scanner {
         const sessionsHere: SessionSummary[] = []
         let projectPath = ''
         let lastActivity = 0
+        let projectSizeBytes = 0
 
         // Bound disk concurrency so large archives don't open every file at once.
         for (let offset = 0; offset < fileNames.length; offset += 8) {
@@ -148,6 +149,7 @@ export class Scanner {
             sessionsHere.push(summary)
             sessions.push(summary)
             lastActivity = Math.max(lastActivity, summary.updatedAt)
+            projectSizeBytes += summary.sizeBytes
           }
         }
 
@@ -160,7 +162,8 @@ export class Scanner {
           sessionCount: sessionsHere.length,
           transcriptCount: sessionsHere.length,
           historyCount: 0,
-          lastActivity
+          lastActivity,
+          sizeBytes: projectSizeBytes
         }
         projects.push(project)
         if (projectPath) projectByPath.set(normalizeProjectPath(projectPath), project)
