@@ -39,6 +39,7 @@ class FakeTransport implements FeishuTransport {
   replies: Array<{ messageId: string; text: string }> = []
   starts = 0
   startInputs: FeishuCredentials[] = []
+  autoConnect = true
   failSends = false
   failUpdates = false
   failStart = false
@@ -50,7 +51,7 @@ class FakeTransport implements FeishuTransport {
     this.startInputs.push({ ...credentials })
     if (this.failStart) throw new Error('start failed')
     this.handlers = handlers
-    handlers.onStatus({ state: 'connected' })
+    handlers.onStatus({ state: this.autoConnect ? 'connected' : 'connecting' })
   }
   async stop(): Promise<void> { this.handlers = null }
   async sendCard(input: { openId: string; card: FeishuCard; uuid: string }) {
@@ -1261,6 +1262,72 @@ describe('FeishuService QR registration', () => {
       appId: 'cli_saved',
       appSecret: 'sec_saved'
     })
+  })
+
+  it('emits QR success only after an asynchronous connection completes', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.transport.autoConnect = false
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-async', expireIn: 600 })
+      return { appId: 'cli_async', appSecret: 'sec_async' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.message === '应用已创建，正在连接飞书…')
+    expect(ctx.qr.at(-1)?.state).toBe('waiting')
+    expect(ctx.qr.some((item) => item.state === 'error')).toBe(false)
+    expect(ctx.service.status().connecting).toBe(true)
+    expect(ctx.service.status().connected).toBe(false)
+    expect(ctx.transport.startInputs.at(-1)).toEqual({
+      appId: 'cli_async',
+      appSecret: 'sec_async'
+    })
+    ctx.transport.status('connected')
+    await waitFor(() => ctx.qr.at(-1)?.state === 'success')
+    expect(ctx.qr.at(-1)?.message).toBe('应用已创建并连接')
+    expect(ctx.qr.some((item) => item.state === 'error')).toBe(false)
+    expect(ctx.service.status().connected).toBe(true)
+    expect((await ctx.config.read()).appId).toBe('cli_async')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ctx.qr.at(-1)?.state).toBe('success')
+  })
+
+  it('emits a QR error when an asynchronous connection fails', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.transport.autoConnect = false
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-async-fail', expireIn: 600 })
+      return { appId: 'cli_async_fail', appSecret: 'sec_async_fail' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.message === '应用已创建，正在连接飞书…')
+    ctx.transport.status('disconnected', 'auth failed')
+    await waitFor(() => ctx.qr.at(-1)?.state === 'error')
+    expect(ctx.qr.at(-1)?.message).toBe('应用已创建，但连接失败：auth failed')
+    expect(ctx.qr.some((item) => item.state === 'success')).toBe(false)
+    const status = ctx.service.status()
+    expect(status.connected).toBe(false)
+    expect(status.connecting).toBe(false)
+    expect(status.lastError).toContain('auth failed')
+  })
+
+  it('stops awaiting connection updates when cancelled', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.transport.autoConnect = false
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-cancel-connect', expireIn: 600 })
+      return { appId: 'cli_cancel_connect', appSecret: 'sec_cancel_connect' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.message === '应用已创建，正在连接飞书…')
+    const cancelled = ctx.service.cancelRegister()
+    expect(cancelled.state).toBe('cancelled')
+    ctx.transport.status('connected')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ctx.qr.at(-1)?.state).toBe('cancelled')
+    expect(ctx.qr.at(-1)?.message).toBe('已取消扫码')
   })
 
   it('rejects invalid registration results without touching config', async () => {

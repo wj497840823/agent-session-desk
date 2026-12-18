@@ -114,6 +114,7 @@ export class FeishuService {
   private reconcileAgain = false
   private qr: FeishuQrInfo = { state: 'idle' }
   private registerAbort: AbortController | null = null
+  private qrAwaitingConnection = false
 
   constructor(options: FeishuServiceOptions) {
     this.config = options.config
@@ -254,6 +255,7 @@ export class FeishuService {
   cancelRegister(): FeishuQrInfo {
     const controller = this.registerAbort
     this.registerAbort = null
+    this.qrAwaitingConnection = false
     if (controller) {
       controller.abort()
       if (!this.disposed) this.setQr({ state: 'cancelled', message: '已取消扫码' })
@@ -266,6 +268,7 @@ export class FeishuService {
     if (!registerApp) throw new Error('未提供飞书扫码创建接口')
     const previous = this.registerAbort
     this.registerAbort = null
+    this.qrAwaitingConnection = false
     previous?.abort()
     const controller = new AbortController()
     this.registerAbort = controller
@@ -350,13 +353,19 @@ export class FeishuService {
       if (this.disposed || this.registerAbort !== controller) return
       await this.applyConnection()
       if (this.disposed || this.registerAbort !== controller) return
-      this.registerAbort = null
       if (this.connected) {
+        this.registerAbort = null
         this.setQr({ state: 'success', message: '应用已创建并连接' })
         this.touch()
         this.emitStatus()
         void this.reconcile()
+      } else if (this.connecting) {
+        this.qrAwaitingConnection = true
+        this.setQr({ state: 'waiting', message: '应用已创建，正在连接飞书…' })
+        this.touch()
+        this.emitStatus()
       } else {
+        this.registerAbort = null
         const reason = this.lastError?.trim() || '未知错误'
         this.setQr({ state: 'error', message: `应用已创建，但连接失败：${reason}` })
         this.touch()
@@ -484,6 +493,11 @@ export class FeishuService {
       this.connected = true
       this.connecting = false
       this.lastError = undefined
+      if (this.qrAwaitingConnection) {
+        this.qrAwaitingConnection = false
+        this.registerAbort = null
+        this.setQr({ state: 'success', message: '应用已创建并连接' })
+      }
       this.touch()
       this.emitStatus()
       void this.reconcile()
@@ -496,6 +510,12 @@ export class FeishuService {
       this.connected = false
       this.connecting = false
       if (status.error) this.lastError = this.describeError(status.error)
+      if (this.qrAwaitingConnection) {
+        this.qrAwaitingConnection = false
+        this.registerAbort = null
+        const reason = status.error?.trim() || this.lastError?.trim() || '未知错误'
+        this.setQr({ state: 'error', message: `应用已创建，但连接失败：${reason}` })
+      }
       this.touch()
       this.emitStatus()
     }
