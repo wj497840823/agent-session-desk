@@ -131,6 +131,12 @@ interface SetupOptions {
     resolve(id: string, decision: 'allow' | 'deny'): boolean
   }
   isAwayMode?: () => boolean
+  onInteractiveAnswer?: (input: {
+    ptyId: string
+    taskId: string
+    runId: string
+    text: string
+  }) => void
 }
 
 async function setup(options: SetupOptions = {}) {
@@ -166,6 +172,7 @@ async function setup(options: SetupOptions = {}) {
     },
     ...(options.approvals ? { approvals: options.approvals } : {}),
     ...(options.isAwayMode ? { isAwayMode: options.isAwayMode } : {}),
+    ...(options.onInteractiveAnswer ? { onInteractiveAnswer: options.onInteractiveAnswer } : {}),
     now: options.now,
     retryMs: options.retryMs ?? 60_000,
     onChange: (status) => statuses.push(status),
@@ -2053,5 +2060,213 @@ describe('FeishuService away mode approvals', () => {
       ctx.service.sendAwayNotice({ sessionId: 's-2', sessionTitle: 'x' })
     ).resolves.toBeUndefined()
     expect(ctx.service.status().lastError).toContain('send failed')
+  })
+})
+
+function interactiveInput(overrides: Record<string, unknown> = {}) {
+  return {
+    ptyId: 'pty-1',
+    sessionId: 'session-1',
+    sessionTitle: '重构项目',
+    projectPath: 'E:\\repo\\app',
+    ask: { title: '选哪个方案', text: '请选择一个方案继续。', options: ['方案 A', '方案 B'] },
+    ...overrides
+  }
+}
+
+function firstCardAction(card: FeishuCard): { taskId: string; runId: string } {
+  const elements = (card.body as { elements: Array<Record<string, unknown>> }).elements
+  const option = elements.find((item) => item.tag === 'interactive_container') as {
+    behaviors: Array<{ value: { taskId: string; runId: string } }>
+  } | undefined
+  if (option) return option.behaviors[0].value
+  const form = elements.find((item) => item.tag === 'form') as {
+    elements: Array<{ name: string }>
+  }
+  const match = /^feishu_text_submit__(.+?)__(.+)$/.exec(form.elements[1].name)
+  if (!match) throw new Error('missing action fields')
+  return { taskId: match[1], runId: match[2] }
+}
+
+async function withInteractive(away = true) {
+  const answers: Array<{ ptyId: string; taskId: string; runId: string; text: string }> = []
+  let awayMode = away
+  const ctx = await connected({
+    now: () => 1000,
+    isAwayMode: () => awayMode,
+    onInteractiveAnswer: (input) => answers.push(input)
+  })
+  return {
+    ...ctx,
+    answers,
+    setAway: (value: boolean) => { awayMode = value }
+  }
+}
+
+async function withInteractiveCard() {
+  const ctx = await withInteractive(true)
+  await ctx.service.sendInteractiveAsk(interactiveInput())
+  expect(ctx.transport.sent).toHaveLength(1)
+  return ctx
+}
+
+describe('FeishuService away mode interactive asks', () => {
+  it('sends an interactive ask card to the owner with a prefixed task id', async () => {
+    const ctx = await withInteractiveCard()
+    expect(ctx.transport.sent[0].openId).toBe('ou_owner')
+    const card = ctx.transport.sent[0].card
+    const json = JSON.stringify(card)
+    expect(json).toContain('【交互会话】选哪个方案')
+    expect(json).toContain('来源：交互会话 · 重构项目')
+    expect(json).toContain('请选择一个方案继续。')
+    expect(json).toContain('方案 A')
+    expect(json).toContain('方案 B')
+    const header = card.header as { title: { content: string }; template: string }
+    expect(header.title.content).toBe('【交互会话】选哪个方案')
+    expect(header.template).toBe('blue')
+    const { taskId, runId } = firstCardAction(card)
+    expect(taskId).toBe(`interactive-${runId}`)
+    expect(taskId.length).toBeLessThanOrEqual(80)
+    expect(ctx.transport.sent[0].uuid).toBe(feishuAskUuid('interactive', `${runId}:ou_owner`))
+  })
+
+  it('does not send interactive ask cards while away mode is off', async () => {
+    const ctx = await withInteractive(false)
+    await ctx.service.sendInteractiveAsk(interactiveInput())
+    expect(ctx.transport.attempted).toHaveLength(0)
+    expect(ctx.transport.sent).toHaveLength(0)
+  })
+
+  it('records send errors without throwing', async () => {
+    const ctx = await withInteractive(true)
+    ctx.transport.failSends = true
+    await expect(ctx.service.sendInteractiveAsk(interactiveInput())).resolves.toBeUndefined()
+    expect(ctx.service.status().lastError).toContain('send failed')
+  })
+
+  it('submits a choice answer and calls onInteractiveAnswer', async () => {
+    const ctx = await withInteractiveCard()
+    const { taskId, runId } = firstCardAction(ctx.transport.sent[0].card)
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId, runId, kind: 'choice', index: 1 }
+    })
+    expect(ctx.answers).toEqual([{
+      ptyId: 'pty-1',
+      taskId,
+      runId,
+      text: '方案 B'
+    }])
+    expect(response.toast).toEqual({ type: 'success', content: '已提交，会话继续运行' })
+    expect((response.card?.header as { template: string }).template).toBe('green')
+    expect(JSON.stringify(response.card)).toContain('你选择了「方案 B」')
+    expect(JSON.stringify(response.card)).not.toContain('"tag":"form"')
+  })
+
+  it('submits a free-text answer and calls onInteractiveAnswer', async () => {
+    const ctx = await withInteractiveCard()
+    const { taskId, runId } = firstCardAction(ctx.transport.sent[0].card)
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: undefined,
+      actionName: `feishu_text_submit__${taskId}__${runId}`,
+      formValue: { answer: '  就按第二个来  ' }
+    })
+    expect(ctx.answers).toEqual([{
+      ptyId: 'pty-1',
+      taskId,
+      runId,
+      text: '就按第二个来'
+    }])
+    expect(response.toast).toEqual({ type: 'success', content: '已提交，会话继续运行' })
+    expect(JSON.stringify(response.card)).toContain('已提交回答：就按第二个来')
+  })
+
+  it('rejects non-owner and empty or invalid interactive answers', async () => {
+    const ctx = await withInteractiveCard()
+    const { taskId, runId } = firstCardAction(ctx.transport.sent[0].card)
+    const stranger = await ctx.transport.action({
+      operatorOpenId: 'ou_stranger',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId, runId, kind: 'choice', index: 0 }
+    })
+    expect(stranger.toast?.content).toContain('无权回答')
+    expect(stranger.card).toBeUndefined()
+    const empty = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: undefined,
+      actionName: `feishu_text_submit__${taskId}__${runId}`,
+      formValue: { answer: '   ' }
+    })
+    expect(empty.toast).toEqual({ type: 'warning', content: '请填写回答内容' })
+    const badChoice = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId, runId, kind: 'choice', index: 2 }
+    })
+    expect(badChoice.toast).toEqual({ type: 'warning', content: '无效的选项' })
+    expect(ctx.answers).toHaveLength(0)
+  })
+
+  it('returns a resolved card for duplicate callbacks and a warning for stale ones', async () => {
+    const ctx = await withInteractiveCard()
+    const { taskId, runId } = firstCardAction(ctx.transport.sent[0].card)
+    const first = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId, runId, kind: 'choice', index: 0 }
+    })
+    expect(first.toast?.type).toBe('success')
+    const duplicate = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId, runId, kind: 'choice', index: 1 }
+    })
+    expect(duplicate.toast).toEqual({ type: 'info', content: '该问题已处理' })
+    expect(JSON.stringify(duplicate.card)).toContain('你选择了「方案 A」')
+    expect(ctx.answers).toHaveLength(1)
+
+    const unknown = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_missing',
+      actionValue: { v: 1, taskId: 'interactive-missing', runId: 'missing', kind: 'choice', index: 0 }
+    })
+    expect(unknown.card).toBeUndefined()
+    expect(unknown.toast).toEqual({ type: 'warning', content: '该问题已处理或已失效' })
+
+    const mismatched = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId: 'interactive-other', runId, kind: 'choice', index: 0 }
+    })
+    expect(mismatched.card).toBeUndefined()
+    expect(mismatched.toast).toEqual({ type: 'warning', content: '该问题已处理或已失效' })
+  })
+
+  it('cancels pending interactive asks when the terminal exits', async () => {
+    const ctx = await withInteractiveCard()
+    const { taskId, runId } = firstCardAction(ctx.transport.sent[0].card)
+    ctx.service.cancelInteractiveAsksForPty('pty-other')
+    expect(ctx.transport.updated).toHaveLength(0)
+    ctx.service.cancelInteractiveAsksForPty('pty-1')
+    expect(ctx.transport.updated).toHaveLength(1)
+    expect(ctx.transport.updated[0].messageId).toBe('om_1')
+    const updatedJson = JSON.stringify(ctx.transport.updated[0].card)
+    expect(updatedJson).toContain('会话已结束，问题已失效')
+    expect(updatedJson).not.toContain('interactive_container')
+    expect(updatedJson).not.toContain('"tag":"form"')
+    ctx.service.cancelInteractiveAsksForPty('pty-1')
+    expect(ctx.transport.updated).toHaveLength(1)
+    const late = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId, runId, kind: 'choice', index: 0 }
+    })
+    expect(late.toast).toEqual({ type: 'info', content: '该问题已处理' })
+    expect(JSON.stringify(late.card)).toContain('会话已结束，问题已失效')
+    expect(ctx.answers).toHaveLength(0)
   })
 })

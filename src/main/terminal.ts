@@ -17,6 +17,8 @@ import type { TerminalActivity } from './terminalActivity'
 import { buildHookSettings, hookEventToActivity, permissionHookOutput } from './hookActivity'
 import type { HookRelayLike } from './hookRelay'
 import { approvalInputFromHook, type ApprovalBroker } from './approvalBroker'
+import type { ParsedClaudeAsk } from './ask'
+import { askFromStopHookEvent } from './transcriptAsk'
 import {
   buildClaudeLaunch,
   CLAUDE_CLI_HINT,
@@ -24,6 +26,7 @@ import {
 } from './claudeCli'
 import {
   buildClaudeTerminalArgs,
+  INTERACTIVE_ASK_INSTRUCTION,
   normalizeTerminalOptions
 } from './terminalArgs'
 import { isPathInside } from './validation'
@@ -140,6 +143,14 @@ export class TerminalService {
   private approvalBroker: ApprovalBroker | null = null
   private scheduledSessionGuard: ((sessionId: string) => boolean) | null = null
   private awayModeSource: (() => boolean) | null = null
+  private interactiveAskHandler: ((input: {
+    ptyId: string
+    sessionId: string
+    sessionTitle: string
+    projectPath: string
+    ask: ParsedClaudeAsk
+  }) => void) | null = null
+  private onPtyExit: ((ptyId: string) => void) | null = null
   private claudeEnv: Record<string, string> = {}
 
   getFileContext(sessionId: string): FileScope | undefined {
@@ -160,6 +171,20 @@ export class TerminalService {
 
   setAwayModeSource(source: (() => boolean) | null): void {
     this.awayModeSource = source
+  }
+
+  setInteractiveAskHandler(handler: ((input: {
+    ptyId: string
+    sessionId: string
+    sessionTitle: string
+    projectPath: string
+    ask: ParsedClaudeAsk
+  }) => void) | null): void {
+    this.interactiveAskHandler = handler
+  }
+
+  setOnPtyExit(handler: ((ptyId: string) => void) | null): void {
+    this.onPtyExit = handler
   }
 
   setClaudeEnv(env: Record<string, string>): void {
@@ -217,10 +242,10 @@ export class TerminalService {
 
     let args: string[]
     try {
-      args = buildClaudeTerminalArgs(
-        options,
-        hookUrl ? { settingsJson: JSON.stringify(buildHookSettings(hookUrl)) } : undefined
-      )
+      args = buildClaudeTerminalArgs(options, {
+        appendSystemPrompt: INTERACTIVE_ASK_INSTRUCTION,
+        ...(hookUrl ? { settingsJson: JSON.stringify(buildHookSettings(hookUrl)) } : {})
+      })
     } catch (error) {
       return { ok: false, message: errorMessage(error) }
     }
@@ -290,6 +315,11 @@ export class TerminalService {
   private releasePty(ptyId: string): void {
     this.hookRelay?.unregister(ptyId)
     this.approvalBroker?.cancelForPty(ptyId)
+    try {
+      this.onPtyExit?.(ptyId)
+    } catch {
+      // A listener failure must not interrupt PTY cleanup.
+    }
     this.hookPhases.delete(ptyId)
     this.activities.get(ptyId)?.dispose()
     this.activities.delete(ptyId)
@@ -319,6 +349,14 @@ export class TerminalService {
     }
     this.applyActivity(ptyId, sessionId, activity)
 
+    if (
+      activity === 'idle' &&
+      this.awayModeSource?.() &&
+      this.interactiveAskHandler
+    ) {
+      void this.forwardInteractiveAsk(ptyId, sessionId, event)
+    }
+
     if (activity !== 'approval' || !this.approvalBroker) return undefined
     const input = approvalInputFromHook(
       event,
@@ -336,6 +374,26 @@ export class TerminalService {
     // the turn).
     if (decision) this.applyActivity(ptyId, sessionId, 'working')
     return permissionHookOutput(decision)
+  }
+
+  private async forwardInteractiveAsk(
+    ptyId: string,
+    sessionId: string,
+    event: unknown
+  ): Promise<void> {
+    try {
+      const ask = await askFromStopHookEvent(event)
+      if (!ask) return
+      this.interactiveAskHandler?.({
+        ptyId,
+        sessionId,
+        sessionTitle: this.titles.get(ptyId) ?? 'Claude 对话',
+        projectPath: this.fileContexts.get(sessionId)?.cwd ?? '',
+        ask
+      })
+    } catch {
+      // Forwarding an ask must never affect the hook response.
+    }
   }
 
   private noteHookInput(ptyId: string, data: string): void {

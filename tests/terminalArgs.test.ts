@@ -160,4 +160,28 @@ describe('terminalArgs', () => {
     ).toEqual(['--resume', SID, '--settings', settings])
     expect(buildClaudeTerminalArgs({ sessionId: SID, mode: 'follow' })).toEqual(['--resume', SID])
   })
+
+  it('appends a system prompt alongside injected settings', () => {
+    const settings = '{"hooks":{"Stop":[]}}'
+    const prompt = '需要决定时在末尾附带 claudeview 代码块。'
+    expect(
+      buildClaudeTerminalArgs(
+        { sessionId: SID, mode: 'follow' },
+        { settingsJson: settings, appendSystemPrompt: prompt }
+      )
+    ).toEqual([
+      '--resume', SID,
+      '--settings', settings,
+      '--append-system-prompt', prompt
+    ])
+    expect(
+      buildClaudeTerminalArgs({ sessionId: SID, mode: 'follow' }, { appendSystemPrompt: prompt })
+    ).toEqual(['--resume', SID, '--append-system-prompt', prompt])
+    expect(
+      buildClaudeTerminalArgs(
+        { sessionId: SID, mode: 'follow' },
+        { appendSystemPrompt: '' }
+      )
+    ).toEqual(['--resume', SID])
+  })
 })

@@ -162,6 +162,19 @@ const feishuService = new FeishuService({
     resolve: (id, decision) => approvals.resolve(id, decision)
   },
   isAwayMode: () => awayMode,
+  onInteractiveAnswer: ({ ptyId, text }) => {
+    try {
+      setTimeout(() => {
+        try {
+          terminal.write(ptyId, `${text}\r`)
+        } catch {
+          // The terminal may have exited before the answer arrived.
+        }
+      }, 120)
+    } catch {
+      // Ignore write scheduling failures.
+    }
+  },
   onChange: (status) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(IPC.feishuStatusChanged, status)
@@ -174,6 +187,13 @@ const feishuService = new FeishuService({
   }
 })
 feishu = feishuService
+terminal.setInteractiveAskHandler(({ ptyId, sessionId, sessionTitle, projectPath, ask }) => {
+  if (!awayMode) return
+  void feishuService.sendInteractiveAsk({ ptyId, sessionId, sessionTitle, projectPath, ask })
+})
+terminal.setOnPtyExit((ptyId) => {
+  feishuService.cancelInteractiveAsksForPty(ptyId)
+})
 triggerService = new TriggerService({
   listTasks: () => scheduledTasks.list(),
   run: (id) => scheduledTasks.runNow(id),

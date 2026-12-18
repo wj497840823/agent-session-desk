@@ -131,8 +131,8 @@ export default function TopBar(): React.JSX.Element {
           onClick={() => void toggleAwayMode()}
           title={
             awayMode
-              ? '离开模式已开启：交互会话的权限确认和回复完成通知会发到已绑定的飞书；点击关闭'
-              : '离开模式已关闭：点击开启后，交互会话的权限确认和回复完成通知会发到已绑定的飞书'
+              ? '离开模式已开启：交互会话的权限确认、完成通知与提问会发到已绑定的飞书；点击关闭'
+              : '离开模式已关闭：点击开启后，交互会话的权限确认、完成通知与提问会发到已绑定的飞书'
           }
           aria-pressed={awayMode}
         >

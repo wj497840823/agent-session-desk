@@ -22,6 +22,7 @@ export type FeishuCardOutcome =
   | { kind: 'handled' }
   | { kind: 'deleted' }
   | { kind: 'stale' }
+  | { kind: 'sessionEnded' }
 
 export interface FeishuApprovalCardInput {
   requestId: string
@@ -243,6 +244,8 @@ function outcomeMessage(outcome: FeishuCardOutcome): string {
       return '任务已删除或问题已失效'
     case 'stale':
       return '该问题已处理或已失效'
+    case 'sessionEnded':
+      return '会话已结束，问题已失效'
   }
 }
 

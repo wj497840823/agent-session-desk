@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import type {
   ActionResult,
   FeishuConfigPatch,
@@ -54,6 +55,12 @@ export interface FeishuServiceOptions {
     resolve(id: string, decision: 'allow' | 'deny'): boolean
   }
   isAwayMode?: () => boolean
+  onInteractiveAnswer?: (input: {
+    ptyId: string
+    taskId: string
+    runId: string
+    text: string
+  }) => void
   now?: () => number
   retryMs?: number
   onChange?: (status: FeishuStatus) => void
@@ -80,6 +87,16 @@ interface ApprovalCardEntry {
 }
 
 const MAX_APPROVAL_CARDS = 200
+const MAX_INTERACTIVE_ASKS = 200
+
+interface InteractiveAskEntry {
+  input: FeishuAskCardInput
+  messageId: string
+  ptyId: string
+  state: 'sent' | 'answered' | 'closed'
+  outcome?: FeishuCardOutcome
+  sentAt: number
+}
 
 function askCardInputFromTask(task: ScheduledTask): FeishuAskCardInput | null {
   const ask = task.pendingAsk
@@ -130,6 +147,12 @@ export class FeishuService {
     resolve(id: string, decision: 'allow' | 'deny'): boolean
   }
   private readonly isAwayMode?: () => boolean
+  private readonly onInteractiveAnswer?: (input: {
+    ptyId: string
+    taskId: string
+    runId: string
+    text: string
+  }) => void
   private readonly now: () => number
   private readonly retryMs: number
   private readonly onChange?: (status: FeishuStatus) => void
@@ -149,6 +172,7 @@ export class FeishuService {
   private updateFailures = new Map<string, number>()
   private staleRetries = new Map<string, { input: FeishuAskCardInput; failures: number }>()
   private approvalCards = new Map<string, ApprovalCardEntry>()
+  private interactiveAsks = new Map<string, InteractiveAskEntry>()
   private saveQueue: Promise<void> = Promise.resolve()
   private configQueue: Promise<void> = Promise.resolve()
   private retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -165,6 +189,7 @@ export class FeishuService {
     this.registerApp = options.registerApp
     this.approvals = options.approvals
     this.isAwayMode = options.isAwayMode
+    this.onInteractiveAnswer = options.onInteractiveAnswer
     this.now = options.now ?? Date.now
     this.retryMs = options.retryMs ?? 30_000
     this.onChange = options.onChange
@@ -316,6 +341,79 @@ export class FeishuService {
       this.lastError = this.describeError(error)
       this.touch()
       this.emitStatus()
+    }
+  }
+
+  async sendInteractiveAsk(input: {
+    ptyId: string
+    sessionId: string
+    sessionTitle: string
+    projectPath?: string
+    ask: { title: string; text: string; options: string[] }
+  }): Promise<void> {
+    const owner = this.stored.ownerOpenId
+    if (!this.stored.enabled || !this.secret || !this.connected || !owner) return
+    if (!(this.isAwayMode?.() ?? false)) return
+    const runId = randomUUID()
+    const taskId = `interactive-${runId}`
+    const cardInput: FeishuAskCardInput = {
+      taskId,
+      runId,
+      taskName: `交互会话 · ${(input.sessionTitle || 'Claude 对话').slice(0, 60)}`,
+      projectPath: input.projectPath ?? '',
+      title: `【交互会话】${input.ask.title || '需要你回答'}`,
+      text: input.ask.text,
+      options: input.ask.options,
+      askedAt: this.now()
+    }
+    try {
+      const sent = await this.transport.sendCard({
+        openId: owner,
+        card: buildAskCard(cardInput),
+        uuid: feishuAskUuid('interactive', `${runId}:${owner}`)
+      })
+      this.interactiveAsks.set(runId, {
+        input: cardInput,
+        messageId: sent.messageId,
+        ptyId: input.ptyId,
+        state: 'sent',
+        sentAt: this.now()
+      })
+      this.pruneInteractiveAsks()
+      this.touch()
+      this.emitStatus()
+    } catch (error) {
+      this.lastError = this.describeError(error)
+      this.touch()
+      this.emitStatus()
+    }
+  }
+
+  cancelInteractiveAsksForPty(ptyId: string): void {
+    for (const entry of this.interactiveAsks.values()) {
+      if (entry.ptyId !== ptyId || entry.state !== 'sent') continue
+      entry.state = 'closed'
+      entry.outcome = { kind: 'sessionEnded' }
+      void this.transport.updateCard({
+        messageId: entry.messageId,
+        card: buildResolvedCard(entry.input, { kind: 'sessionEnded' })
+      }).catch(() => undefined)
+    }
+    this.pruneInteractiveAsks()
+  }
+
+  private pruneInteractiveAsks(): void {
+    if (this.interactiveAsks.size <= MAX_INTERACTIVE_ASKS) return
+    const entries = Array.from(this.interactiveAsks.entries())
+      .sort((a, b) => a[1].sentAt - b[1].sentAt)
+    for (const [runId, entry] of entries) {
+      if (this.interactiveAsks.size <= MAX_INTERACTIVE_ASKS) break
+      if (entry.state === 'sent') continue
+      this.interactiveAsks.delete(runId)
+    }
+    for (const [runId] of entries) {
+      if (this.interactiveAsks.size <= MAX_INTERACTIVE_ASKS) break
+      this.interactiveAsks.delete(runId)
     }
   }
 
@@ -1082,6 +1180,12 @@ export class FeishuService {
           return { toast: { type: 'warning', content: '无效的操作' } }
         }
       }
+      if (
+        (action.kind === 'choice' || action.kind === 'text') &&
+        action.taskId.startsWith('interactive-')
+      ) {
+        return this.handleInteractiveAction(action, event)
+      }
       const key = `${action.taskId}:${action.runId}`
       if (this.answerInFlight.has(key)) {
         return { toast: { type: 'warning', content: '正在提交，请稍候' } }
@@ -1149,6 +1253,57 @@ export class FeishuService {
       this.touch()
       this.emitStatus()
       return { toast: { type: 'error', content: '处理失败，请稍后重试' } }
+    }
+  }
+
+  private handleInteractiveAction(
+    action: RunnableCardAction,
+    event: FeishuCardActionEvent
+  ): FeishuCardResponse {
+    const entry = this.interactiveAsks.get(action.runId)
+    if (!entry || entry.input.taskId !== action.taskId) {
+      return { toast: { type: 'warning', content: '该问题已处理或已失效' } }
+    }
+    if (entry.state !== 'sent') {
+      if (entry.outcome) {
+        return {
+          card: buildResolvedCard(entry.input, entry.outcome),
+          toast: { type: 'info', content: '该问题已处理' }
+        }
+      }
+      return { toast: { type: 'warning', content: '该问题已处理或已失效' } }
+    }
+    let outcome: FeishuCardOutcome
+    let answerText: string
+    if (action.kind === 'choice') {
+      if (action.index < 0 || action.index >= entry.input.options.length) {
+        return { toast: { type: 'warning', content: '无效的选项' } }
+      }
+      const label = entry.input.options[action.index]
+      outcome = { kind: 'choice', label }
+      answerText = label
+    } else {
+      const raw = event.formValue?.answer
+      const text = typeof raw === 'string' ? raw.trim().slice(0, 4000) : ''
+      if (!text) return { toast: { type: 'warning', content: '请填写回答内容' } }
+      outcome = { kind: 'text', text }
+      answerText = text
+    }
+    entry.state = 'answered'
+    entry.outcome = outcome
+    try {
+      this.onInteractiveAnswer?.({
+        ptyId: entry.ptyId,
+        taskId: action.taskId,
+        runId: action.runId,
+        text: answerText
+      })
+    } catch {
+      // A listener failure must not break the card response.
+    }
+    return {
+      card: buildResolvedCard(entry.input, outcome),
+      toast: { type: 'success', content: '已提交，会话继续运行' }
     }
   }
 

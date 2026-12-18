@@ -39,8 +39,17 @@ export function isTerminalEffort(value: unknown): value is TerminalEffort {
   )
 }
 
+export const INTERACTIVE_ASK_INSTRUCTION = [
+  '当需要用户做决定或选择时，请在最终回复的末尾附带一个 ```claudeview 代码块，内容为 JSON：',
+  '{"ask":{"title":"问题标题","text":"补充说明","options":["选项 1","选项 2"]}}',
+  '并在代码块后结束本轮回复。仍然要用自然语言说明你的问题。',
+  '用户可能在应用内或通过飞书回答，回答后会作为下一条用户消息继续本会话。',
+  '不需要用户做决定时不要输出该代码块。'
+].join('\n')
+
 export interface TerminalArgInjection {
   settingsJson?: string
+  appendSystemPrompt?: string
 }
 
 export function buildClaudeTerminalArgs(
@@ -76,6 +85,9 @@ export function buildClaudeTerminalArgs(
   }
   if (options.effort) args.push('--effort', options.effort)
   if (injection.settingsJson) args.push('--settings', injection.settingsJson)
+  if (injection.appendSystemPrompt) {
+    args.push('--append-system-prompt', injection.appendSystemPrompt)
+  }
   return args
 }
 

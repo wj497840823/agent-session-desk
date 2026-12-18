@@ -575,7 +575,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
           <span>
             <strong>离开模式（飞书接管交互审批）</strong>
             <small>
-              开启后，交互式会话的权限确认与回复完成通知会发到已绑定的飞书；关闭时保持原有应用内提示。
+              开启后，交互式会话的权限确认、完成通知与提问会发到已绑定的飞书；关闭时保持原有应用内提示。
             </small>
           </span>
         </label>

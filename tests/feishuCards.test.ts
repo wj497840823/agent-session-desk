@@ -223,7 +223,8 @@ describe('feishuCards', () => {
     for (const outcome of [
       { kind: 'handled' } as const,
       { kind: 'deleted' } as const,
-      { kind: 'stale' } as const
+      { kind: 'stale' } as const,
+      { kind: 'sessionEnded' } as const
     ]) {
       const card = buildResolvedCard(input, outcome)
       expect(card.schema).toBe('2.0')
@@ -235,6 +236,7 @@ describe('feishuCards', () => {
     expect(JSON.stringify(buildResolvedCard(input, { kind: 'handled' }))).toContain('已在应用内处理')
     expect(JSON.stringify(buildResolvedCard(input, { kind: 'deleted' }))).toContain('任务已删除或问题已失效')
     expect(JSON.stringify(buildResolvedCard(input, { kind: 'stale' }))).toContain('该问题已处理或已失效')
+    expect(JSON.stringify(buildResolvedCard(input, { kind: 'sessionEnded' }))).toContain('会话已结束，问题已失效')
   })
 
   it('includes the tag in resolved cards while keeping status colors', () => {
