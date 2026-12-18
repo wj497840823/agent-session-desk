@@ -40,6 +40,10 @@ class FakeTransport implements FeishuTransport {
   starts = 0
   startInputs: FeishuCredentials[] = []
   autoConnect = true
+  startGate: Promise<void> | null = null
+  onStartReached: (() => void) | null = null
+  stopGate: Promise<void> | null = null
+  onStopReached: (() => void) | null = null
   failSends = false
   failUpdates = false
   failStart = false
@@ -52,8 +56,14 @@ class FakeTransport implements FeishuTransport {
     if (this.failStart) throw new Error('start failed')
     this.handlers = handlers
     handlers.onStatus({ state: this.autoConnect ? 'connected' : 'connecting' })
+    this.onStartReached?.()
+    if (this.startGate) await this.startGate
   }
-  async stop(): Promise<void> { this.handlers = null }
+  async stop(): Promise<void> {
+    this.onStopReached?.()
+    if (this.stopGate) await this.stopGate
+    this.handlers = null
+  }
   async sendCard(input: { openId: string; card: FeishuCard; uuid: string }) {
     this.attempted.push(input)
     if (this.failSends) throw new Error('send failed')
@@ -1355,6 +1365,50 @@ describe('FeishuService QR registration', () => {
     expect(ctx.service.status().connected).toBe(false)
     expect(ctx.qr.some((item) => item.state === 'success')).toBe(false)
     expect(ctx.qr.at(-1)?.state).toBe('cancelled')
+  })
+
+  it('serializes registration connection with updateConfig and cancels awaiting', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.transport.autoConnect = false
+    let signalStartReached!: () => void
+    const startReached = new Promise<void>((resolve) => { signalStartReached = resolve })
+    let releaseStart!: () => void
+    const startGate = new Promise<void>((resolve) => { releaseStart = resolve })
+    ctx.transport.onStartReached = () => signalStartReached()
+    ctx.transport.startGate = startGate
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-race', expireIn: 600 })
+      return { appId: 'cli_race', appSecret: 'sec_race' }
+    })
+    await ctx.service.startRegister()
+    await startReached
+    const oldHandlers = ctx.transport.handlers
+    let updateResolved = false
+    const updatePromise = ctx.service.updateConfig({ enabled: false }).then(() => {
+      updateResolved = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(updateResolved).toBe(false)
+    expect(
+      ctx.qr.some((item) => item.message === '连接配置已更新，已结束本次扫码等待')
+    ).toBe(false)
+    releaseStart()
+    await updatePromise
+    expect(updateResolved).toBe(true)
+    expect(ctx.qr.at(-1)?.state).toBe('cancelled')
+    expect(ctx.qr.at(-1)?.message).toBe('连接配置已更新，已结束本次扫码等待')
+    expect(ctx.service.status().enabled).toBe(false)
+    expect(ctx.service.status().connecting).toBe(false)
+    expect(ctx.service.status().connected).toBe(false)
+    const qrCount = ctx.qr.length
+    ctx.service.cancelRegister()
+    expect(ctx.qr.length).toBe(qrCount)
+    oldHandlers?.onStatus({ state: 'connected' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ctx.service.status().connected).toBe(false)
+    expect(ctx.qr.some((item) => item.state === 'success')).toBe(false)
+    expect(ctx.qr.at(-1)?.message).toBe('连接配置已更新，已结束本次扫码等待')
   })
 
   it('does not let a new config update hijack an awaiting QR registration', async () => {

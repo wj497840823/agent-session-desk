@@ -352,40 +352,45 @@ export class FeishuService {
             return
           }
           this.secret = appSecret
+          const epoch = await this.applyConnection()
+          if (
+            epoch === null ||
+            this.disposed ||
+            this.registerAbort !== controller ||
+            epoch !== this.connectionEpoch
+          ) {
+            if (this.registerAbort === controller) {
+              this.registerAbort = null
+              if (!this.disposed) {
+                this.setQr({ state: 'cancelled', message: '连接配置已更新，已结束本次扫码等待' })
+              }
+            }
+            return
+          }
+          if (this.connected) {
+            this.registerAbort = null
+            this.setQr({ state: 'success', message: '应用已创建并连接' })
+            this.touch()
+            this.emitStatus()
+            void this.reconcile()
+          } else if (this.connecting) {
+            this.qrAwaitingConnection = { epoch, controller }
+            this.setQr({ state: 'waiting', message: '应用已创建，正在连接飞书…' })
+            this.touch()
+            this.emitStatus()
+          } else {
+            this.registerAbort = null
+            const reason = String(this.lastError ?? '').trim() || '未知错误'
+            this.setQr({ state: 'error', message: `应用已创建，但连接失败：${reason}` })
+            this.touch()
+            this.emitStatus()
+          }
         })
       } catch (error) {
         if (this.disposed || this.registerAbort !== controller) return
         this.registerAbort = null
         this.setQr({ state: 'error', message: this.describeRegisterError(error) })
         return
-      }
-      if (this.disposed || this.registerAbort !== controller) return
-      const epoch = await this.applyConnection()
-      if (
-        epoch === null ||
-        this.disposed ||
-        this.registerAbort !== controller ||
-        epoch !== this.connectionEpoch
-      ) {
-        return
-      }
-      if (this.connected) {
-        this.registerAbort = null
-        this.setQr({ state: 'success', message: '应用已创建并连接' })
-        this.touch()
-        this.emitStatus()
-        void this.reconcile()
-      } else if (this.connecting) {
-        this.qrAwaitingConnection = { epoch, controller }
-        this.setQr({ state: 'waiting', message: '应用已创建，正在连接飞书…' })
-        this.touch()
-        this.emitStatus()
-      } else {
-        this.registerAbort = null
-        const reason = this.lastError?.trim() || '未知错误'
-        this.setQr({ state: 'error', message: `应用已创建，但连接失败：${reason}` })
-        this.touch()
-        this.emitStatus()
       }
     }).catch((error: unknown) => {
       if (this.disposed || this.registerAbort !== controller) return
