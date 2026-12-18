@@ -422,6 +422,67 @@ describe('FeishuService core', () => {
     expect(JSON.stringify(ctx.transport.updated.at(-1)?.card)).toContain('该问题已处理或已失效')
   })
 
+  it('closes a failed card with a previous messageId when the pending ask disappears', async () => {
+    const ctx = await connected()
+    const task = makeTask({ pendingAsk: { ...PENDING } })
+    ctx.tasks.push(task)
+    await ctx.service.reconcile()
+    await ctx.service.resetBinding()
+    ctx.transport.failSends = true
+    await ctx.transport.message({
+      chatType: 'p2p',
+      senderOpenId: 'ou_new',
+      senderIsUser: true,
+      messageId: 'm_new',
+      chatId: 'c_new',
+      text: 'bind'
+    })
+    await ctx.service.reconcile()
+    const failed = (await ctx.config.read()).cards['task-1']
+    expect(failed).toMatchObject({ state: 'failed', messageId: 'om_1', toOpenId: 'ou_new' })
+    ctx.transport.failSends = false
+    delete task.pendingAsk
+    await ctx.service.reconcile()
+    const stored = await ctx.config.read()
+    expect(stored.cards['task-1'].state).toBe('closed')
+    expect(ctx.transport.updated.at(-1)?.messageId).toBe('om_1')
+    expect(JSON.stringify(ctx.transport.updated.at(-1)?.card)).toContain('已在应用内处理')
+  })
+
+  it('caps failed card updates and closes a failed mapping after three failures', async () => {
+    const ctx = await connected()
+    const task = makeTask({ pendingAsk: { ...PENDING } })
+    ctx.tasks.push(task)
+    await ctx.service.reconcile()
+    await ctx.service.resetBinding()
+    ctx.transport.failSends = true
+    await ctx.transport.message({
+      chatType: 'p2p',
+      senderOpenId: 'ou_new',
+      senderIsUser: true,
+      messageId: 'm_new',
+      chatId: 'c_new',
+      text: 'bind'
+    })
+    await ctx.service.reconcile()
+    expect((await ctx.config.read()).cards['task-1']).toMatchObject({
+      state: 'failed',
+      messageId: 'om_1'
+    })
+    ctx.transport.failSends = false
+    ctx.transport.failUpdates = true
+    delete task.pendingAsk
+    await ctx.service.reconcile()
+    await ctx.service.reconcile()
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('failed')
+    await ctx.service.reconcile()
+    const stored = await ctx.config.read()
+    expect(stored.cards['task-1'].state).toBe('closed')
+    ctx.transport.failUpdates = false
+    await ctx.service.reconcile()
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('closed')
+  })
+
   it('sends a test card only when enabled, connected and bound', async () => {
     const ctx = await setup()
     await ctx.service.initialize()

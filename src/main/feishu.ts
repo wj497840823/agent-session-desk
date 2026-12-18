@@ -577,7 +577,11 @@ export class FeishuService {
       const failures = this.updateFailures.get(key) ?? 0
       if (failures >= 3) {
         const current = this.stored.cards[taskId]
-        if (current && current.runId === mapping.runId && current.state === 'sent') {
+        if (
+          current &&
+          current.runId === mapping.runId &&
+          (current.state === 'sent' || current.state === 'failed')
+        ) {
           this.stored.cards[taskId] = { ...mapping, state: 'closed', resolvedAt: now }
           await this.persist().catch(() => undefined)
           this.touch()
@@ -593,7 +597,11 @@ export class FeishuService {
           card: buildResolvedCard(input, task ? { kind: 'handled' } : { kind: 'deleted' })
         })
         const current = this.stored.cards[taskId]
-        if (!current || current.runId !== mapping.runId || current.state !== 'sent') {
+        if (
+          !current ||
+          current.runId !== mapping.runId ||
+          (current.state !== 'sent' && current.state !== 'failed')
+        ) {
           this.updateFailures.delete(key)
           continue
         }
@@ -608,7 +616,11 @@ export class FeishuService {
         this.lastError = message
         if (nextFailures >= 3) {
           const current = this.stored.cards[taskId]
-          if (current && current.runId === mapping.runId && current.state === 'sent') {
+          if (
+            current &&
+            current.runId === mapping.runId &&
+            (current.state === 'sent' || current.state === 'failed')
+          ) {
             this.stored.cards[taskId] = { ...mapping, state: 'closed', resolvedAt: now, lastError: message }
             await this.persist().catch(() => undefined)
           }
