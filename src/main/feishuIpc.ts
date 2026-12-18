@@ -47,7 +47,11 @@ export function registerFeishuIpc(feishu: FeishuService): void {
   ipcMain.handle(IPC.feishuOpenUrl, async (_event, raw: unknown): Promise<ActionResult> => {
     const url = externalHttpsUrl(raw)
     if (!url) return { ok: false, message: '只允许打开 https 链接' }
-    await shell.openExternal(url)
-    return { ok: true }
+    try {
+      await shell.openExternal(url)
+      return { ok: true }
+    } catch {
+      return { ok: false, message: '无法打开链接' }
+    }
   })
 }

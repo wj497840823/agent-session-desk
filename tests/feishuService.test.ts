@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ActionResult, FeishuStatus, ScheduledTask } from '@shared/types'
 import {
   FeishuConfigStore,
@@ -208,6 +208,52 @@ describe('FeishuService core', () => {
     await ctx.service.updateConfig({ enabled: false })
     expect(ctx.service.status().askRoutingActive).toBe(false)
     expect(ctx.transport.handlers).toBeNull()
+  })
+
+  it('loads saved config before a concurrent update writes', async () => {
+    const ctx = await setup()
+    await ctx.config.write({
+      ...defaultFeishuConfig(),
+      enabled: true,
+      appId: 'cli_old',
+      secret: await ctx.config.encryptSecret('sec_old'),
+      ownerOpenId: 'ou_old',
+      boundAt: 123,
+      cards: {
+        'task-old': {
+          runId: 'run-old',
+          toOpenId: 'ou_old',
+          messageId: 'om_old',
+          state: 'sent',
+          sentAt: 1
+        }
+      }
+    })
+    const originalRead = ctx.config.read.bind(ctx.config)
+    const spy = vi.spyOn(ctx.config, 'read').mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      return originalRead()
+    })
+    try {
+      const init = ctx.service.initialize()
+      const update = ctx.service.updateConfig({ appId: 'cli_new' })
+      await Promise.all([init, update])
+    } finally {
+      spy.mockRestore()
+    }
+    const stored = await ctx.config.read()
+    expect(stored.appId).toBe('cli_new')
+    expect(stored.ownerOpenId).toBe('ou_old')
+    expect(stored.boundAt).toBe(123)
+    expect(stored.cards['task-old']?.messageId).toBe('om_old')
+    expect(stored.secret).not.toBe('')
+    expect(stored.secret).not.toContain('sec_old')
+    expect(ctx.service.status()).toMatchObject({
+      appId: 'cli_new',
+      ownerOpenId: 'ou_old',
+      configured: true,
+      askRoutingActive: true
+    })
   })
 
   it('keeps the stored secret when appSecret is omitted or empty', async () => {

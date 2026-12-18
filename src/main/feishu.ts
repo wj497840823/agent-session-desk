@@ -150,11 +150,15 @@ export class FeishuService {
   }
 
   async initialize(): Promise<void> {
-    this.stored = await this.config.read()
-    await this.resolveSecret()
-    this.touch()
-    await this.applyConnection()
-    this.emitStatus()
+    await this.withConfigLock(async () => {
+      if (this.disposed) return
+      this.stored = await this.config.read()
+      if (this.disposed) return
+      await this.resolveSecret()
+      this.touch()
+      await this.applyConnection()
+      this.emitStatus()
+    })
   }
 
   private withConfigLock<T>(task: () => Promise<T>): Promise<T> {

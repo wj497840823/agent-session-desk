@@ -223,6 +223,7 @@ let stopWatching: (() => void) | null = null
 let watchErrorNotified = false
 let tray: Tray | null = null
 let isQuitting = false
+let quitCleanupStarted = false
 let backgroundNoticeShown = false
 let minimizeToTray = true
 let localApi: LocalApiService | null = null
@@ -491,16 +492,23 @@ if (!gotSingleInstanceLock) {
         if (interest) refreshData()
       }
     )
-    registerFeishuIpc(feishuService)
     registerBackgroundIpc(
       new BackgroundService(app.getPath('userData'), config)
     )
     void hookRelay.start().then((started) => {
       if (started) terminal.setHookRelay(hookRelay)
     })
-    void scheduledTasks.initialize()
-      .then(() => feishuService.initialize())
-      .catch(() => undefined)
+    try {
+      await scheduledTasks.initialize()
+    } catch {
+      /* keep going */
+    }
+    try {
+      await feishuService.initialize()
+    } catch {
+      /* keep going */
+    }
+    registerFeishuIpc(feishuService)
     if (localApiEnabled) void syncLocalApi()
     registerScreenshotShortcut()
     if (minimizeToTray) createTray()
@@ -530,18 +538,24 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll()
 })
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  if (quitCleanupStarted) {
+    isQuitting = true
+    return
+  }
+  quitCleanupStarted = true
+  event.preventDefault()
   isQuitting = true
   triggerService?.dispose()
   approvals.dispose()
   void syncLocalApi()
   scheduledTasks.dispose()
-  void feishuService.dispose()
   terminal.dispose()
   void hookRelay.stop().catch(() => undefined)
   stopWatching?.()
   stopWatching = null
   destroyTray()
+  void feishuService.dispose().finally(() => app.quit())
 })
 
 app.on('window-all-closed', () => {
