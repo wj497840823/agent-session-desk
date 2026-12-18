@@ -51,6 +51,7 @@ const REPLY_SCRIPT = [
 async function fixture(replies: unknown[], serviceOptions: {
   hookRelay?: HookRelayLike
   approvalBroker?: ApprovalBroker
+  asksRequireHuman?: () => boolean
 } = {}, script = REPLY_SCRIPT) {
   const dir = await tempDir()
   dirs.push(dir)
@@ -276,5 +277,52 @@ describe('scheduled task unattended mode', () => {
     })
     expect(command.autoApprove).toBeUndefined()
     expect(command.autoAnswerLimit).toBeUndefined()
+  })
+
+  it('holds the first ask for a human when asksRequireHuman is on', async () => {
+    const { project, service } = await fixture(
+      [
+        { ask: { title: '选哪个', text: '请选择', options: ['A', '推荐 B'] } },
+        { text: 'done' }
+      ],
+      { asksRequireHuman: () => true }
+    )
+    const task = await createTask(project, service, { autoApprove: true, autoAnswerLimit: 3 })
+
+    await service.runNow(task.id)
+    await waitFor(() => {
+      const current = service.list().find((item) => item.id === task.id)
+      return Boolean(current?.pendingAsk) && current?.running === false
+    })
+
+    expect(service.runs(task.id)).toHaveLength(1)
+    const current = service.list().find((item) => item.id === task.id)!
+    expect(current.pendingAsk?.title).toBe('选哪个')
+    expect(current.pendingAsk?.options).toEqual(['A', '推荐 B'])
+    const askRun = service.runs(task.id)[0]
+    const log = await service.readLog(task.id, askRun.id)
+    expect(log.content).toContain('[等待回答] 已启用飞书决策，等待人工回复')
+
+    const answer = await service.answerAsk(task.id, { choice: 1 })
+    expect(answer.ok).toBe(true)
+    await waitFor(() => service.runs(task.id).length === 2 &&
+      service.list().find((item) => item.id === task.id)?.running === false)
+    expect(service.list().find((item) => item.id === task.id)?.pendingAsk).toBeUndefined()
+  })
+
+  it('keeps auto-answering when asksRequireHuman is off', async () => {
+    const { project, service } = await fixture(
+      [
+        { ask: { title: '选哪个', text: '请选择', options: ['A', '推荐 B'] } },
+        { text: 'done' }
+      ],
+      { asksRequireHuman: () => false }
+    )
+    const task = await createTask(project, service, { autoApprove: true })
+
+    await service.runNow(task.id)
+    await waitFor(() => service.runs(task.id).length === 2 &&
+      service.list().find((item) => item.id === task.id)?.running === false)
+    expect(service.list().find((item) => item.id === task.id)?.pendingAsk).toBeUndefined()
   })
 })

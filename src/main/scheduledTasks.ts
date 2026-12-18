@@ -124,6 +124,8 @@ export interface ScheduledTaskServiceOptions {
   retryGiveUpAt?: number
   hookRelay?: HookRelayLike
   approvalBroker?: ApprovalBroker
+  /** 为真时 claudeview 提问一律挂起等人工回答（飞书决策启用时）。 */
+  asksRequireHuman?: () => boolean
 }
 
 function endStream(stream: ReturnType<typeof createWriteStream> | null): Promise<void> {
@@ -367,6 +369,7 @@ export class ScheduledTaskService {
   private readonly retryGiveUpOverride: number | null
   private hookRelay: HookRelayLike | null
   private approvalBroker: ApprovalBroker | null
+  private readonly asksRequireHuman: () => boolean
   private tasks = new Map<string, StoredTask>()
   private running = new Map<string, RunningTask>()
   private starting = new Set<string>()
@@ -400,6 +403,7 @@ export class ScheduledTaskService {
     this.retryGiveUpOverride = options.retryGiveUpAt ?? null
     this.hookRelay = options.hookRelay ?? null
     this.approvalBroker = options.approvalBroker ?? null
+    this.asksRequireHuman = options.asksRequireHuman ?? (() => false)
   }
 
   setHookRelay(relay: HookRelayLike | null): void {
@@ -1434,7 +1438,17 @@ export class ScheduledTaskService {
         const limit = task.autoAnswerLimit ?? DEFAULT_AUTO_ANSWER_LIMIT
         const streak = this.autoAnswerStreak.get(task.id) ?? 0
         const paused = task.pausedUntil !== undefined && task.pausedUntil > endedAt
-        if (task.autoApprove && streak < limit && task.enabled && !paused) {
+        if (this.asksRequireHuman()) {
+          task.pendingAsk = {
+            runId,
+            sessionId: result.sessionId,
+            title: ask.title,
+            text: ask.text,
+            options: ask.options,
+            askedAt: endedAt
+          }
+          append('\n[等待回答] 已启用飞书决策，等待人工回复\n')
+        } else if (task.autoApprove && streak < limit && task.enabled && !paused) {
           const answer = autoAnswerFor(ask)
           autoAnswer = { sessionId: result.sessionId, prompt: answer.prompt }
           this.autoAnswerStreak.set(task.id, streak + 1)
