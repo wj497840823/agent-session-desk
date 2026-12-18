@@ -33,7 +33,22 @@ const MAX_PROJECT = 120
 const MAX_ANSWER_PREVIEW = 500
 const TEXT_SUBMIT_PREFIX = 'feishu_text_submit__'
 const TEXT_SUBMIT_RE = /^feishu_text_submit__([A-Za-z0-9-]{1,80})__([A-Za-z0-9-]{1,80})$/
-const MARKDOWN_ESCAPE_RE = /[\\`*_{}\[\]()<>#+\-.!|~]/g
+const MARKDOWN_ESCAPE_RE = /[&*\[\]()<>_`~#\\]/g
+const MARKDOWN_ESCAPE_MAP: Record<string, string> = {
+  '&': '&#38;',
+  '*': '&#42;',
+  '[': '&#91;',
+  ']': '&#93;',
+  '(': '&#40;',
+  ')': '&#41;',
+  '<': '&#60;',
+  '>': '&#62;',
+  '_': '&#95;',
+  '`': '&#96;',
+  '~': '&sim;',
+  '#': '&#35;',
+  '\\': '&#92;'
+}
 
 function sliceChars(value: string, max: number): string {
   const chars = Array.from(value)
@@ -48,7 +63,7 @@ export function truncate(value: string, max: number): string {
 }
 
 export function escapeMarkdown(value: string): string {
-  return value.replace(MARKDOWN_ESCAPE_RE, (char) => `\\${char}`)
+  return value.replace(MARKDOWN_ESCAPE_RE, (char) => MARKDOWN_ESCAPE_MAP[char] ?? char)
 }
 
 function pad(value: number): string {

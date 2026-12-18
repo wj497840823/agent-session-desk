@@ -199,22 +199,42 @@ describe('feishuCards', () => {
     expect(JSON.stringify(buildResolvedCard(input, { kind: 'stale' }))).toContain('该问题已处理或已失效')
   })
 
-  it('escapes markdown in dynamic metadata and resolved outcomes', () => {
-    for (const char of ['\\', '*', '_', '~', '`', '[', ']', '(', ')', '<', '>', '#', '|']) {
-      expect(escapeMarkdown(`a${char}b`)).toBe(`a\\${char}b`)
+  it('escapes markdown with html entities in dynamic metadata and resolved outcomes', () => {
+    const escapes: Record<string, string> = {
+      '&': '&#38;',
+      '*': '&#42;',
+      '[': '&#91;',
+      ']': '&#93;',
+      '(': '&#40;',
+      ')': '&#41;',
+      '<': '&#60;',
+      '>': '&#62;',
+      '_': '&#95;',
+      '`': '&#96;',
+      '~': '&sim;',
+      '#': '&#35;',
+      '\\': '&#92;'
     }
+    for (const [char, entity] of Object.entries(escapes)) {
+      expect(escapeMarkdown(`a${char}b`)).toBe(`a${entity}b`)
+    }
+    expect(escapeMarkdown('&amp;')).toBe('&#38;amp;')
+    expect(escapeMarkdown('a-b.c!d+e')).toBe('a-b.c!d+e')
+
     const tricky = buildResolvedCard(
-      { ...input, taskName: '# 任务 *重点*', projectPath: 'E:\\repo\\[app]' },
+      { ...input, taskName: '# 任务 *重点* & 说明', projectPath: 'E:\\repo\\[app]' },
       { kind: 'choice', label: '**推荐** [链接](x)' }
     )
     expect(tricky.schema).toBe('2.0')
     const contents = markdownContents(tricky)
-    expect(contents[1]).toContain('**任务**：\\# 任务 \\*重点\\*')
-    expect(contents[1]).toContain('**项目**：\\[app\\]')
-    expect(contents[2]).toBe('**你选择了「\\*\\*推荐\\*\\* \\[链接\\]\\(x\\)」**')
+    expect(contents[1]).toContain('**任务**：&#35; 任务 &#42;重点&#42; &#38; 说明')
+    expect(contents[1]).toContain('**项目**：&#91;app&#93;')
+    expect(contents[2]).toBe(
+      '**你选择了「&#42;&#42;推荐&#42;&#42; &#91;链接&#93;&#40;x&#41;」**'
+    )
 
-    const answered = buildResolvedCard(input, { kind: 'text', text: '看 `这里` *重要*' })
-    expect(markdownContents(answered)[2]).toContain('看 \\`这里\\` \\*重要\\*')
+    const answered = buildResolvedCard(input, { kind: 'text', text: '看 `这里` *重要* \\ <x>' })
+    expect(markdownContents(answered)[2]).toContain('看 &#96;这里&#96; &#42;重要&#42; &#92; &#60;x&#62;')
 
     const question = buildResolvedCard({ ...input, text: '**保留 Markdown**' }, { kind: 'handled' })
     expect(markdownContents(question)[0]).toBe('**保留 Markdown**')
