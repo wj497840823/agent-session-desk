@@ -98,10 +98,6 @@ export async function writeJsonAtomic(filePath: string, value: unknown): Promise
 function normalizeSettings(raw: Partial<AppSettings> | undefined): AppSettings {
   const settings = raw ?? {}
   return {
-    loadHistory:
-      typeof settings.loadHistory === 'boolean'
-        ? settings.loadHistory
-        : DEFAULT_APP_SETTINGS.loadHistory,
     minimizeToTray:
       typeof settings.minimizeToTray === 'boolean'
         ? settings.minimizeToTray

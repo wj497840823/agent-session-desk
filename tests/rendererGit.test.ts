@@ -29,7 +29,6 @@ function snapshotWithSessions(
     transcriptCount: 0,
     historyOnlyCount: 0,
     settings: {
-      loadHistory: false,
       minimizeToTray: true,
       desktopNotifications: true,
       terminalCopyOnSelect: true,

@@ -16,9 +16,6 @@ export default function TopBar(): React.JSX.Element {
   const query = useStore((state) => state.query)
   const setQuery = useStore((state) => state.setQuery)
   const refreshing = useStore((state) => state.refreshing)
-  const historyOnly = useStore(
-    (state) => state.snapshot?.historyOnlyCount ?? 0
-  )
   const transcriptCount = useStore(
     (state) => state.snapshot
       ? state.snapshot.sessions.filter((session) =>
@@ -169,10 +166,7 @@ export default function TopBar(): React.JSX.Element {
             </button>
           </div>
         )}
-        <span title={`活动对话 ${transcriptCount} 个，历史记录 ${historyOnly} 个`}>
-          {transcriptCount} 个活动会话
-          {historyOnly > 0 ? ` · ${historyOnly} 条历史` : ''}
-        </span>
+        <span>{transcriptCount} 个活动会话</span>
         <button
           className="icon-button"
           onClick={() => setSettingsOpen(true)}

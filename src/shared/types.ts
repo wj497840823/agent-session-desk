@@ -71,7 +71,6 @@ export interface ClaudeMdMergeResult {
 }
 
 export interface AppSettings {
-  loadHistory: boolean
   minimizeToTray: boolean
   desktopNotifications: boolean
   awayMode: boolean
@@ -95,7 +94,6 @@ export interface AppSettings {
 }
 
 export const DEFAULT_APP_SETTINGS: AppSettings = {
-  loadHistory: false,
   minimizeToTray: true,
   desktopNotifications: true,
   awayMode: false,

@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto'
-import { existsSync, type Dirent } from 'node:fs'
+import { type Dirent } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import type {
@@ -11,7 +10,6 @@ import type {
 } from '@shared/types'
 import { DEFAULT_APP_SETTINGS } from '@shared/types'
 import { ConfigStore } from './config'
-import { parseHistoryFile, type HistoryParseResult } from './history'
 import { parseSessionMeta, type SessionMeta } from './parser'
 
 export interface ScanResult {
@@ -21,13 +19,6 @@ export interface ScanResult {
   historyRecords: Record<string, HistoryPrompt[]>
 }
 
-let historyCache: {
-  path: string
-  mtimeMs: number
-  size: number
-  result: HistoryParseResult
-} | null = null
-
 function normalizeProjectPath(path: string): string {
   return path.replace(/\//g, '\\').replace(/\\+$/g, '').toLowerCase()
 }
@@ -36,7 +27,7 @@ export class Scanner {
   constructor(
     private readonly root: string,
     private readonly configStore: ConfigStore,
-    private readonly historyFile: string = join(root, '..', 'history.jsonl'),
+    _historyFile: string = join(root, '..', 'history.jsonl'),
     private readonly settings: AppSettings = DEFAULT_APP_SETTINGS
   ) {}
 
@@ -176,87 +167,7 @@ export class Scanner {
       }
     }
 
-    const historyFileExists = existsSync(this.historyFile)
-    const transcriptIds = new Set(
-      sessions.filter((session) => session.source === 'transcript').map((session) => session.id)
-    )
-
-    if (!this.settings.loadHistory) {
-      historyCache = null
-    } else if (historyFileExists) {
-      try {
-        const historyStat = await stat(this.historyFile)
-        let history: HistoryParseResult
-        if (
-          historyCache &&
-          historyCache.path === this.historyFile &&
-          historyCache.mtimeMs === historyStat.mtimeMs &&
-          historyCache.size === historyStat.size
-        ) {
-          history = historyCache.result
-        } else {
-          history = await parseHistoryFile(this.historyFile)
-          historyCache = {
-            path: this.historyFile,
-            mtimeMs: historyStat.mtimeMs,
-            size: historyStat.size,
-            result: history
-          }
-        }
-        for (const historySession of history.sessions) {
-          if (transcriptIds.has(historySession.sessionId)) continue
-
-          let project = historySession.projectPath
-            ? projectByPath.get(normalizeProjectPath(historySession.projectPath))
-            : undefined
-          if (!project) {
-            const projectPath = historySession.projectPath
-            const normalized = projectPath ? normalizeProjectPath(projectPath) : 'unknown'
-            const projectKey = projectPath
-              ? `history:${createHash('sha1').update(normalized).digest('hex').slice(0, 12)}`
-              : 'history:unknown'
-            project = {
-              key: projectKey,
-              name: projectPath ? basename(projectPath) || projectPath : '未知项目',
-              path: projectPath,
-              sessionCount: 0,
-              transcriptCount: 0,
-              historyCount: 0,
-              lastActivity: 0
-            }
-            projects.push(project)
-            projectByPath.set(normalized, project)
-            projectPaths[project.key] = projectPath
-          }
-
-          const key = `history/${historySession.sessionId}`
-          const customTitle = titles[historySession.sessionId]
-          const summary: SessionSummary = {
-            key,
-            id: historySession.sessionId,
-            projectKey: project.key,
-            projectPath: historySession.projectPath,
-            title: customTitle ?? historySession.title,
-            titleSource: customTitle ? 'custom' : 'first-prompt',
-            createdAt: historySession.createdAt,
-            updatedAt: historySession.updatedAt,
-            messageCount: historySession.prompts.length,
-            sizeBytes: 0,
-            favorite: favoriteIds.has(historySession.sessionId),
-            cwdExists: await cwdExists(historySession.projectPath),
-            hasSidecar: false,
-            source: 'history',
-            promptCount: historySession.prompts.length
-          }
-          sessions.push(summary)
-          historyRecords[key] = historySession.prompts
-          project.historyCount += 1
-          project.lastActivity = Math.max(project.lastActivity, summary.updatedAt)
-        }
-      } catch {
-        skippedFiles += 1
-      }
-    }
+    const historyFileExists = false
 
     for (const project of projects) {
       project.sessionCount = project.transcriptCount + project.historyCount

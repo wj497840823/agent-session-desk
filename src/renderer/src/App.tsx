@@ -49,9 +49,6 @@ export default function App(): React.JSX.Element {
   )
   const backgroundUrl = useStore((state) => state.backgroundUrl)
   const setBackgroundUrl = useStore((state) => state.setBackgroundUrl)
-  const loadHistory = useStore(
-    (state) => state.snapshot?.settings.loadHistory ?? false
-  )
   const leftRailCollapsed = useStore((state) => state.leftRailCollapsed)
   const sessionListCollapsed = useStore(
     (state) => state.sessionListCollapsed
@@ -122,15 +119,6 @@ export default function App(): React.JSX.Element {
   useEffect(() => {
     saveOpenTabs(terminals)
   }, [terminals])
-
-  useEffect(() => {
-    if (
-      !loadHistory &&
-      (view.type === 'history' || view.type === 'history-project')
-    ) {
-      setView({ type: 'all' })
-    }
-  }, [loadHistory, view.type, setView])
 
   useEffect(() => {
     void loadSnapshot()

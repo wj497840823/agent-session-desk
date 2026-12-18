@@ -63,7 +63,6 @@ export default function ProjectRail(): React.JSX.Element {
   const activeTab = useStore((state) => state.activeTab)
   const setActiveTerminal = useStore((state) => state.setActiveTerminal)
   const reorderTerminals = useStore((state) => state.reorderTerminals)
-  const [historyOpen, setHistoryOpen] = useState(false)
   const [railDragKey, setRailDragKey] = useState<string | null>(null)
   const [railDragOverKey, setRailDragOverKey] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
@@ -86,14 +85,12 @@ export default function ProjectRail(): React.JSX.Element {
   ).length ?? 0
   const favoriteCount =
     snapshot?.sessions.filter((session) => session.favorite).length ?? 0
-  const historyCount = snapshot?.historyOnlyCount ?? 0
   const archivedCount = snapshot?.sessions.filter((session) => archived.includes(session.id)).length ?? 0
   const runningTabs = terminals.filter((tab) => {
     const status = terminalStatus[tab.key]
     return status === 'running' || status === 'starting'
   })
   const attentionCount = Object.keys(attention).length
-  const historyEnabled = snapshot?.settings.loadHistory ?? false
   const activityLabel = (tab: (typeof terminals)[number]): string => {
     if (terminalStatus[tab.key] === 'starting') return '启动中'
     const activity = tab.sessionId ? terminalActivity[tab.sessionId] : undefined
@@ -115,9 +112,6 @@ export default function ProjectRail(): React.JSX.Element {
       !archived.includes(session.id) &&
       !archived.includes(session.key)
     ).length ?? 0
-  const historyProjects =
-    snapshot?.projects.filter((project) => project.historyCount > 0) ?? []
-
   const sessionsForProject = (projectKey: string): SessionSummary[] =>
     (snapshot?.sessions ?? []).filter(
       (session) =>
@@ -131,12 +125,6 @@ export default function ProjectRail(): React.JSX.Element {
     pendingDelete?.kind === 'project'
       ? sessionsForProject(pendingDelete.project.key).length
       : 0
-
-  useEffect(() => {
-    if (view.type === 'history' || view.type === 'history-project') {
-      setHistoryOpen(true)
-    }
-  }, [view.type, view.type === 'history-project' ? view.projectKey : null])
 
   useEffect(() => {
     if (!contextMenu) return undefined
@@ -384,11 +372,7 @@ export default function ProjectRail(): React.JSX.Element {
                   ? 'active'
                   : ''
               }`}
-              title={`${project.path || project.key}\n活动对话 ${visibleCountFor(project.key)}${
-                project.historyCount > 0
-                  ? ` · 历史记录 ${project.historyCount}`
-                  : ''
-              }`}
+              title={project.path || project.key}
               onContextMenu={(event) => openContextMenu(event, project)}
             >
               <button
@@ -399,15 +383,7 @@ export default function ProjectRail(): React.JSX.Element {
                 {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                 {expanded ? <FolderOpen size={14} /> : <Folder size={14} />}
                 <span className="rail-project-name">{project.name}</span>
-                {project.historyCount > 0 && (
-                  <span
-                    className="rail-history-hint"
-                    title={`另有 ${project.historyCount} 条历史记录`}
-                  >
-                    +{project.historyCount}
-                  </span>
-                )}
-                <span className="rail-count">{visibleCountFor(project.key)}</span>
+                                <span className="rail-count">{visibleCountFor(project.key)}</span>
               </button>
               {project.path && (
                 <button
@@ -436,80 +412,6 @@ export default function ProjectRail(): React.JSX.Element {
             <div className="rail-empty">没有活动项目</div>
           )}
         </div>
-
-
-        {historyEnabled && (
-          <>
-            <button
-              className="rail-section-toggle"
-              onClick={() => setHistoryOpen((open) => !open)}
-              title="展开或收起历史记录"
-            >
-              {historyOpen ? (
-                <ChevronDown size={13} />
-              ) : (
-                <ChevronRight size={13} />
-              )}
-              <Archive size={14} />
-              <span>历史记录</span>
-              <span className="rail-count">{historyCount}</span>
-            </button>
-
-            {historyOpen && (
-              <div className="rail-history">
-                <button
-                  className={`rail-item ${
-                    view.type === 'history' ? 'active' : ''
-                  }`}
-                  onClick={() => setView({ type: 'history' })}
-                >
-                  <Archive size={14} />
-                  <span>全部历史记录</span>
-                  <span className="rail-count">{historyCount}</span>
-                </button>
-                {historyProjects.map((project) => (
-                  <div
-                    key={project.key}
-                    className={`rail-project history ${
-                      view.type === 'history-project' &&
-                      view.projectKey === project.key
-                        ? 'active'
-                        : ''
-                    }`}
-                    title={`${project.path || project.key}\n历史记录 ${project.historyCount}`}
-                  >
-                    <button
-                      className="rail-project-main"
-                      onClick={() =>
-                        setView({
-                          type: 'history-project',
-                          projectKey: project.key
-                        })
-                      }
-                    >
-                      <Archive size={13} />
-                      <span className="rail-project-name">{project.name}</span>
-                      <span className="rail-count">{project.historyCount}</span>
-                    </button>
-                    <button
-                      className="rail-project-open"
-                      title="在资源管理器中打开"
-                      onClick={() => void openProject(project.key)}
-                    >
-                      <FolderOpen size={13} />
-                    </button>
-                  </div>
-                ))}
-                {historyProjects.length === 0 && (
-                  <div className="rail-empty">没有历史记录</div>
-                )}
-              </div>
-            )}
-          </>
-        )}
-        {historyEnabled && historyOpen && !sessionListCollapsed && (view.type === 'history' || view.type === 'history-project') && (
-          <SessionList embedded />
-        )}
       </aside>
 
       {contextMenu &&

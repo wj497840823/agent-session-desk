@@ -78,7 +78,6 @@ describe('ConfigStore', () => {
   it('defaults settings and persists updates without losing favorites', async () => {
     const { dir, config } = await store()
     await expect(config.readSettings()).resolves.toMatchObject({
-      loadHistory: false,
       minimizeToTray: true,
       theme: 'system',
       defaultPermissionMode: 'follow',
@@ -88,13 +87,11 @@ describe('ConfigStore', () => {
 
     await config.setFavorite('favorite-session', true)
     const updated = await config.updateSettings({
-      loadHistory: true,
       theme: 'dark',
       terminalFontSize: 15,
       defaultPermissionMode: 'plan'
     })
     expect(updated).toMatchObject({
-      loadHistory: true,
       theme: 'dark',
       terminalFontSize: 15,
       defaultPermissionMode: 'plan'
@@ -104,7 +101,6 @@ describe('ConfigStore', () => {
     const raw = JSON.parse(await readFile(join(dir, 'config.json'), 'utf8'))
     expect(raw.favorites).toEqual(['favorite-session'])
     expect(raw.settings).toMatchObject({
-      loadHistory: true,
       theme: 'dark',
       terminalFontSize: 15
     })
@@ -114,7 +110,6 @@ describe('ConfigStore', () => {
       'second'
     ])
     await expect(config.readSettings()).resolves.toMatchObject({
-      loadHistory: true,
       theme: 'dark'
     })
   })
@@ -122,13 +117,11 @@ describe('ConfigStore', () => {
   it('ignores invalid setting values', async () => {
     const { config } = await store()
     const settings = await config.updateSettings({
-      loadHistory: 'yes' as never,
       theme: 'neon' as never,
       terminalFontSize: 99,
       defaultPermissionMode: 'unknown' as never,
       sessionClickAction: 'unknown' as never
     })
-    expect(settings.loadHistory).toBe(false)
     expect(settings.theme).toBe('system')
     expect(settings.terminalFontSize).toBe(13)
     expect(settings.defaultPermissionMode).toBe('follow')
