@@ -19,12 +19,21 @@ for (const directory of directories) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name)
       if (entry.isFile() && licenseName.test(entry.name)) licenses.push({
-        file: path.relative(directory, full).replace(/\\/g, '/'), text: fs.readFileSync(full, 'utf8').trim()
+        file: path.relative(directory, full).replace(/\\/g, '/'), text: fs.readFileSync(full, 'utf8').replace(/\r\n/g, '\n').trim()
       })
       else if (nested && entry.isDirectory() && entry.name !== 'node_modules') collect(full, true)
     }
   }
   collect(directory, pkg.name === 'node-pty')
+  if (!licenses.length) {
+    const readme = fs.readdirSync(directory).find(name => /^readme(?:\.[^.]+)?$/i.test(name))
+    if (readme) {
+      const text = fs.readFileSync(path.join(directory, readme), 'utf8')
+      const match = text.match(/^licen[sc]e[ \t]*\r?\n[-=]+[ \t]*\r?\n([\s\S]+)$/im)
+      const licenseText = match && match[1].replace(/\r\n/g, '\n').replace(/\n\[[^\]]+\]:[^\n]*\s*$/, '').trim()
+      if (licenseText) licenses.push({ file: readme + ' (License section)', text: licenseText })
+    }
+  }
   if (!licenses.length) throw new Error('Missing upstream license file: ' + key)
   packages.set(key, { key, license: typeof pkg.license === 'string' ? pkg.license : JSON.stringify(pkg.license), licenses })
 }

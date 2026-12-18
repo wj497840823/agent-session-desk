@@ -12,7 +12,7 @@ Windows / macOS 上的 Claude Code 会话工作台。[GitHub 仓库](https://git
 
 ## 直接使用
 
-当前版本为 **2.0.0**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
+当前版本为 **3.0.0**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
 
 ```
 便携版：dist/ClaudeSessionDesk-<version>-portable.exe
@@ -25,6 +25,14 @@ macOS：dist/ClaudeSessionDesk-<version>-mac-x64.dmg
 
 macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：在 Finder 中右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Claude Session Desk.app"` 后重新启动。从 Dock/Finder 启动不会读取 `~/.zshrc` 的 PATH，找不到 Claude CLI 时建议设置 `CLAUDE_CLI_PATH` 环境变量。
 
+## 3.0.0：飞书决策接入
+
+- 主进程内嵌飞书自建应用机器人长连接，无需公网回调地址。
+- 启用后，定时任务的 `claudeview` 提问一律发飞书交互卡片；点选项或填写文字后自动续跑原会话。
+- 设置页支持扫码创建应用、手工填写 App ID / App Secret、私聊自动绑定、发送测试卡片与重新绑定。
+- 无人值守仍自动同意权限请求，但提问不再自动回答（连续自动回答上限暂不生效）。
+- 详细配置与常见问题见 [docs/feishu-setup.md](docs/feishu-setup.md)。
+
 ## 2.0.0：跨平台支持与主要功能
 
 在 1.0.0（仅 Windows）基础上，2.0.0 新增 macOS 支持，以及会话重命名、按会话 effort 选择、全局背景图与标签拖拽排序。
@@ -33,7 +41,7 @@ macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：�
 - 对话与终端：内嵌终端、按会话选择 effort、截图/文件附件与草稿、全局截图热键、选中复制与右键粘贴、命令面板、会话内查找、复制并继续（fork-session）。
 - 会话状态与通知：hooks 优先的状态识别与终端回退、待查看角标、桌面通知、任务栏角标、后台任务完成提示。
 - 文件与 Git：本机文件链接核验与定位、项目 Git 变更面板（状态、diff、暂存与提交）、CLAUDE.md 模板管理与项目编辑。
-- 定时任务与自动化：调度、暂停/补跑、超时与重试、用量统计、审批收件箱、`claudeview` 提问、无人值守、文件/Git 触发、本地 HTTP 接口。
+- 定时任务与自动化：调度、暂停/补跑、超时与重试、用量统计、审批收件箱、`claudeview` 提问、无人值守、文件/Git 触发、本地 HTTP 接口、飞书决策接入。
 - 外观：浅色/深色主题、全局背景图（虚化、遮罩、终端不透明度）。
 - 平台：Windows x64 便携版/安装版/ZIP；macOS x64/arm64 本地构建（dmg/zip，未签名）。
 
@@ -47,6 +55,7 @@ macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：�
 - **点击活动会话时**：直接继续对话（默认）/ 先查看会话记录。
 - **新建对话的默认权限模式**：新建对话时启动框的默认选项。
 - **终端字号**：应用到新开和已打开的终端。
+- **飞书决策**：填写飞书自建应用凭证或扫码创建应用，启用后定时任务提问发到飞书私聊卡片；详见 [docs/feishu-setup.md](docs/feishu-setup.md)。
 - **Claude 数据目录**：显示当前扫描路径，可点「重新扫描」。
 
 ## 后台运行与托盘
