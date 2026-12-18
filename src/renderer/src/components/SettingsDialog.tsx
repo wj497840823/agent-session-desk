@@ -88,6 +88,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
   const [saving, setSaving] = useState(false)
   const [localApi, setLocalApi] = useState<LocalApiInfo | null>(null)
   const [feishuStatus, setFeishuStatus] = useState<FeishuStatus | null>(null)
+  const [feishuLoading, setFeishuLoading] = useState(true)
   const [feishuEnabled, setFeishuEnabled] = useState(false)
   const [feishuAppId, setFeishuAppId] = useState('')
   const [feishuSecret, setFeishuSecret] = useState('')
@@ -195,29 +196,40 @@ export default function SettingsDialog(): React.JSX.Element | null {
   }, [open, snapshot?.settings.localApiEnabled])
 
   useEffect(() => {
-    if (!open) return undefined
+    if (!open) {
+      setFeishuLoading(true)
+      return undefined
+    }
     let cancelled = false
+    setFeishuLoading(true)
+    setFeishuMessage('')
+    setFeishuQr(null)
+    setFeishuQrImage('')
     void window.api.getFeishuStatus().then((status) => {
       if (cancelled) return
       setFeishuStatus(status)
       setFeishuEnabled(status.enabled)
       setFeishuAppId(status.appId)
       setFeishuSecret('')
-      setFeishuMessage('')
-      setFeishuQr(null)
+      setFeishuLoading(false)
     }).catch(() => {
-      if (!cancelled) setFeishuStatus(null)
+      if (!cancelled) {
+        setFeishuStatus(null)
+        setFeishuLoading(false)
+      }
     })
     const offStatus = window.api.onFeishuStatusChanged((status) => {
-      setFeishuStatus(status)
+      if (!cancelled) setFeishuStatus(status)
     })
     const offQr = window.api.onFeishuQrChanged((info) => {
+      if (cancelled) return
       setFeishuQr(info)
       if (info.state === 'success' || info.state === 'error') {
         setFeishuMessage(info.message ?? (info.state === 'success' ? '应用已创建并连接' : '创建飞书应用失败'))
       }
       if (info.state === 'success') {
         void window.api.getFeishuStatus().then((status) => {
+          if (cancelled) return
           setFeishuStatus(status)
           setFeishuEnabled(status.enabled)
           setFeishuAppId(status.appId)
@@ -294,10 +306,24 @@ export default function SettingsDialog(): React.JSX.Element | null {
     setDraft((current) => ({ ...current, [key]: value }))
   }
 
+  const cancelFeishuQr = async (): Promise<void> => {
+    if (feishuQr?.state === 'waiting') {
+      try {
+        await window.api.cancelFeishuRegister()
+      } catch {
+        // Ignore cancellation failures; the local panel still resets.
+      }
+    }
+    setFeishuQr(null)
+    setFeishuQrImage('')
+    setFeishuMessage('')
+  }
+
   const save = async (): Promise<void> => {
     setSaving(true)
     try {
       await window.api.updateSettings(draft)
+      await cancelFeishuQr()
       setSettingsOpen(false)
       if (await loadSnapshot(true)) showToast({ kind: 'success', message: '设置已保存' })
     } catch (error) {
@@ -313,9 +339,11 @@ export default function SettingsDialog(): React.JSX.Element | null {
   }
 
   const saveFeishu = async (): Promise<void> => {
+    if (feishuLoading) return
     setFeishuBusy(true)
     setFeishuMessage('')
     try {
+      await cancelFeishuQr()
       const status = await window.api.updateFeishuConfig({
         enabled: feishuEnabled,
         appId: feishuAppId.trim(),
@@ -323,7 +351,19 @@ export default function SettingsDialog(): React.JSX.Element | null {
       })
       setFeishuStatus(status)
       setFeishuSecret('')
-      setFeishuMessage(status.configured ? '已保存并连接飞书' : '已保存，请填写完整的 App ID 与 App Secret')
+      setFeishuMessage(
+        !status.configured
+          ? '已保存，请填写完整的 App ID 与 App Secret'
+          : !status.enabled
+            ? '已保存，飞书决策未启用'
+            : status.connected
+              ? '已保存并连接飞书'
+              : status.connecting
+                ? '已保存，正在连接飞书…'
+                : status.lastError
+                  ? `已保存，但连接失败：${status.lastError}`
+                  : '已保存'
+      )
     } catch (error) {
       setFeishuMessage(`保存失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
@@ -387,10 +427,11 @@ export default function SettingsDialog(): React.JSX.Element | null {
   }
 
   function closeSettings(): void {
+    if (claudeMdBusy) return
     if (feishuQr?.state === 'waiting') {
       void window.api.cancelFeishuRegister().catch(() => undefined)
     }
-    if (!claudeMdBusy) setSettingsOpen(false)
+    setSettingsOpen(false)
   }
 
   const selectedGlobalTemplate =
@@ -577,6 +618,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
             <input
               type="checkbox"
               checked={feishuEnabled}
+              disabled={feishuLoading}
               onChange={(event) => setFeishuEnabled(event.target.checked)}
             />
             <span>
@@ -591,6 +633,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
             <input
               value={feishuAppId}
               maxLength={100}
+              disabled={feishuLoading}
               onChange={(event) => setFeishuAppId(event.target.value)}
               placeholder="cli_…"
             />
@@ -599,21 +642,32 @@ export default function SettingsDialog(): React.JSX.Element | null {
               type="password"
               value={feishuSecret}
               maxLength={200}
+              disabled={feishuLoading}
               onChange={(event) => setFeishuSecret(event.target.value)}
               placeholder={feishuStatus?.hasSecret ? '已保存，留空保持不变' : '粘贴 App Secret'}
             />
             <div className="scheduled-path-row">
-              <button className="btn" disabled={feishuBusy} onClick={() => void saveFeishu()}>
+              <button
+                className="btn"
+                disabled={feishuLoading || feishuBusy}
+                onClick={() => void saveFeishu()}
+              >
                 {feishuBusy ? '处理中…' : '保存并连接'}
               </button>
-              <button className="btn" disabled={feishuBusy} onClick={() => void startFeishuRegister()}>
+              <button
+                className="btn"
+                disabled={feishuLoading || feishuBusy}
+                onClick={() => void startFeishuRegister()}
+              >
                 扫码创建应用
               </button>
             </div>
             <small className="dialog-hint" role="status" aria-live="polite">
-              {feishuStatus
-                ? `${feishuStatus.connected ? '已连接' : feishuStatus.connecting ? '连接中…' : '未连接'}${feishuStatus.ownerBound ? ` · 已绑定 ${feishuStatus.ownerOpenId?.slice(0, 10) ?? ''}…` : ' · 等待绑定'}${feishuStatus.lastError ? ` · ${feishuStatus.lastError}` : ''}`
-                : '读取飞书状态失败'}
+              {feishuLoading
+                ? '读取中…'
+                : feishuStatus
+                  ? `${feishuStatus.connected ? '已连接' : feishuStatus.connecting ? '连接中…' : '未连接'}${feishuStatus.ownerBound ? ` · 已绑定 ${feishuStatus.ownerOpenId?.slice(0, 10) ?? ''}…` : ' · 等待绑定'}${feishuStatus.lastError ? ` · ${feishuStatus.lastError}` : ''}`
+                  : '读取飞书状态失败'}
             </small>
             {feishuMessage && <small className="dialog-hint">{feishuMessage}</small>}
             <small className="dialog-hint">
@@ -631,6 +685,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
                     <input readOnly value={feishuQr.url} />
                     <button
                       className="btn"
+                      disabled={feishuLoading}
                       onClick={() => {
                         void navigator.clipboard.writeText(feishuQr.url!)
                           .then(() => showToast({ kind: 'success', message: '链接已复制' }))
@@ -641,7 +696,21 @@ export default function SettingsDialog(): React.JSX.Element | null {
                     </button>
                     <button
                       className="btn"
-                      onClick={() => void window.api.openFeishuUrl(feishuQr.url!).catch(() => undefined)}
+                      disabled={feishuLoading}
+                      onClick={() => {
+                        void window.api.openFeishuUrl(feishuQr.url!)
+                          .then((result) => {
+                            if (!result.ok) {
+                              showToast({ kind: 'error', message: result.message ?? '打开链接失败' })
+                            }
+                          })
+                          .catch((error: unknown) => {
+                            showToast({
+                              kind: 'error',
+                              message: `打开链接失败：${error instanceof Error ? error.message : String(error)}`
+                            })
+                          })
+                      }}
                     >
                       在浏览器打开
                     </button>
@@ -653,29 +722,35 @@ export default function SettingsDialog(): React.JSX.Element | null {
               )}
               <small className="dialog-hint" role="status" aria-live="polite">{feishuQr.message ?? ''}</small>
               {feishuQr.state === 'waiting' ? (
-                <button className="btn" onClick={() => void cancelFeishuRegister()}>取消</button>
+                <button
+                  className="btn"
+                  disabled={feishuLoading}
+                  onClick={() => void cancelFeishuRegister()}
+                >
+                  取消
+                </button>
               ) : (
-                <button className="btn" onClick={() => setFeishuQr(null)}>关闭</button>
+                <button className="btn" disabled={feishuLoading} onClick={() => setFeishuQr(null)}>关闭</button>
               )}
             </div>
           )}
           <div className="scheduled-path-row">
             <button
               className="btn"
-              disabled={feishuBusy || !feishuStatus?.configured}
+              disabled={feishuLoading || feishuBusy || !feishuStatus?.enabled || !feishuStatus?.connected || !feishuStatus?.ownerBound}
               onClick={() => void sendFeishuTest()}
             >
               发送测试卡片
             </button>
             <button
               className="btn"
-              disabled={feishuBusy || !feishuStatus?.ownerBound}
+              disabled={feishuLoading || feishuBusy || !feishuStatus?.ownerBound}
               onClick={() => void resetFeishuBinding()}
             >
               重新绑定
             </button>
           </div>
-          {feishuStatus?.enabled && !feishuStatus.ownerBound && (
+          {!feishuLoading && feishuStatus?.enabled && feishuStatus.configured && !feishuStatus.ownerBound && (
             <small className="dialog-hint">
               等待绑定：请在飞书中给机器人发送任意一条私聊消息。
             </small>

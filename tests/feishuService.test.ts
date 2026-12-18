@@ -1033,6 +1033,124 @@ describe('FeishuService QR registration', () => {
     expect(captured.options?.signal.aborted).toBe(true)
   })
 
+  it('aborts a pending QR registration when updateConfig saves manual credentials', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    const captured: {
+      options?: FeishuRegistrationOptions
+      resolve?: (result: FeishuRegistrationResult) => void
+    } = {}
+    ctx.setRegister((options) => {
+      captured.options = options
+      options.onQrCode({ url: 'https://example.test/qr-manual', expireIn: 600 })
+      return new Promise<FeishuRegistrationResult>((resolve) => {
+        captured.resolve = resolve
+      })
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.some((item) => item.url === 'https://example.test/qr-manual'))
+    const status = await ctx.service.updateConfig({
+      enabled: true,
+      appId: 'cli_manual',
+      appSecret: 'sec_manual'
+    })
+    expect(captured.options?.signal.aborted).toBe(true)
+    expect(ctx.qr.at(-1)).toEqual({
+      state: 'cancelled',
+      message: '连接配置已更新，已结束本次扫码等待'
+    })
+    expect(status.appId).toBe('cli_manual')
+    expect(status.configured).toBe(true)
+    expect(status.connected).toBe(true)
+    expect(ctx.transport.startInputs.at(-1)).toEqual({
+      appId: 'cli_manual',
+      appSecret: 'sec_manual'
+    })
+    const stored = await ctx.config.read()
+    expect(stored.appId).toBe('cli_manual')
+    expect(stored.secret).not.toContain('sec_manual')
+    expect(await ctx.config.decryptSecret(stored.secret)).toBe('sec_manual')
+
+    captured.resolve?.({ appId: 'cli_qr_late', appSecret: 'sec_qr_late', ownerOpenId: 'ou_late' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ctx.service.status().appId).toBe('cli_manual')
+    expect(ctx.service.status().ownerBound).toBe(false)
+    expect(ctx.service.status().connected).toBe(true)
+    expect(ctx.qr.some((item) => item.state === 'success' || item.state === 'error')).toBe(false)
+    expect((await ctx.config.read()).appId).toBe('cli_manual')
+    expect(ctx.transport.startInputs.at(-1)).toEqual({
+      appId: 'cli_manual',
+      appSecret: 'sec_manual'
+    })
+  })
+
+  it('ignores a late registration rejection after updateConfig aborted it', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    const captured: {
+      options?: FeishuRegistrationOptions
+      reject?: (error: unknown) => void
+    } = {}
+    ctx.setRegister((options) => {
+      captured.options = options
+      options.onQrCode({ url: 'https://example.test/qr-manual-reject', expireIn: 600 })
+      return new Promise<FeishuRegistrationResult>((_resolve, reject) => {
+        captured.reject = reject
+      })
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.some((item) => item.url === 'https://example.test/qr-manual-reject'))
+    await ctx.service.updateConfig({
+      enabled: true,
+      appId: 'cli_manual_reject',
+      appSecret: 'sec_manual_reject'
+    })
+    expect(captured.options?.signal.aborted).toBe(true)
+    const qrCount = ctx.qr.length
+    captured.reject?.(Object.assign(new Error('late abort'), { code: 'access_denied', description: '用户拒绝' }))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ctx.qr.length).toBe(qrCount)
+    expect(ctx.qr.at(-1)).toEqual({
+      state: 'cancelled',
+      message: '连接配置已更新，已结束本次扫码等待'
+    })
+    expect(ctx.service.status().appId).toBe('cli_manual_reject')
+    expect((await ctx.config.read()).appId).toBe('cli_manual_reject')
+  })
+
+  it('aborts a pending QR registration when resetBinding runs', async () => {
+    const ctx = await setup()
+    await seedConfig(ctx)
+    const captured: {
+      options?: FeishuRegistrationOptions
+      resolve?: (result: FeishuRegistrationResult) => void
+    } = {}
+    ctx.setRegister((options) => {
+      captured.options = options
+      options.onQrCode({ url: 'https://example.test/qr-reset', expireIn: 600 })
+      return new Promise<FeishuRegistrationResult>((resolve) => {
+        captured.resolve = resolve
+      })
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.some((item) => item.url === 'https://example.test/qr-reset'))
+    const status = await ctx.service.resetBinding()
+    expect(captured.options?.signal.aborted).toBe(true)
+    expect(ctx.qr.at(-1)).toEqual({
+      state: 'cancelled',
+      message: '连接配置已更新，已结束本次扫码等待'
+    })
+    expect(status.appId).toBe('cli_old')
+    expect(status.ownerBound).toBe(false)
+
+    captured.resolve?.({ appId: 'cli_late', appSecret: 'sec_late', ownerOpenId: 'ou_late' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const stored = await ctx.config.read()
+    expect(stored.appId).toBe('cli_old')
+    expect(stored.ownerOpenId).toBe('')
+    expect(ctx.qr.some((item) => item.state === 'success' || item.state === 'error')).toBe(false)
+  })
+
   it('clears previous owner binding and card mappings when signing up a new app without open_id', async () => {
     const ctx = await setup()
     await seedConfig(ctx)
@@ -1436,9 +1554,8 @@ describe('FeishuService QR registration', () => {
     })
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(updateResolved).toBe(false)
-    expect(
-      ctx.qr.some((item) => item.message === '连接配置已更新，已结束本次扫码等待')
-    ).toBe(false)
+    expect(ctx.qr.at(-1)?.state).toBe('cancelled')
+    expect(ctx.qr.at(-1)?.message).toBe('连接配置已更新，已结束本次扫码等待')
     releaseStart()
     await updatePromise
     expect(updateResolved).toBe(true)

@@ -168,6 +168,7 @@ export class FeishuService {
   }
 
   async updateConfig(patch: FeishuConfigPatch): Promise<FeishuStatus> {
+    this.abortActiveRegistrationForConfig()
     await this.withConfigLock(async () => {
       const previous = {
         appId: this.stored.appId,
@@ -211,6 +212,7 @@ export class FeishuService {
   }
 
   async resetBinding(): Promise<FeishuStatus> {
+    this.abortActiveRegistrationForConfig()
     await this.withConfigLock(async () => {
       const previousOwner = this.stored.ownerOpenId
       const previousBoundAt = this.stored.boundAt
@@ -266,6 +268,18 @@ export class FeishuService {
       if (!this.disposed) this.setQr({ state: 'cancelled', message: '已取消扫码' })
     }
     return this.qr
+  }
+
+  private abortActiveRegistrationForConfig(): void {
+    const awaiting = this.qrAwaitingConnection
+    const controller = this.registerAbort ?? awaiting?.controller ?? null
+    this.registerAbort = null
+    this.qrAwaitingConnection = null
+    if (!controller) return
+    controller.abort()
+    if (!this.disposed) {
+      this.setQr({ state: 'cancelled', message: '连接配置已更新，已结束本次扫码等待' })
+    }
   }
 
   async startRegister(): Promise<FeishuQrInfo> {

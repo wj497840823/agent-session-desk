@@ -249,7 +249,11 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
   }, [open])
 
   useEffect(() => {
-    if (!open) return undefined
+    if (!open) {
+      setFeishuRouting(false)
+      return undefined
+    }
+    setFeishuRouting(false)
     let cancelled = false
     const sync = (active: boolean): void => {
       if (!cancelled) setFeishuRouting(active)
