@@ -29,6 +29,11 @@ import { externalWebUrl } from './validation'
 import { FileService } from './files'
 import { ClaudeMdService } from './claudeMd'
 import { GitService } from './git'
+import { FeishuService } from './feishu'
+import { FeishuConfigStore } from './feishuConfig'
+import { electronSecretCipher } from './feishuSecret'
+import { createSdkTransport, sdkRegisterApp } from './feishuSdk'
+import { registerFeishuIpc } from './feishuIpc'
 
 app.setName('Claude Session Desk')
 app.setPath('userData', process.env.CLAUDE_SESSION_MANAGER_USER_DATA ||
@@ -96,6 +101,8 @@ const approvals = new ApprovalBroker({
   }
 })
 terminal.setApprovalBroker(approvals)
+const feishuConfig = new FeishuConfigStore(app.getPath('userData'), electronSecretCipher)
+let feishu: FeishuService | null = null
 let triggerService: TriggerService | null = null
 const scheduledTasks = new ScheduledTaskService({
   userData: app.getPath('userData'),
@@ -104,7 +111,9 @@ const scheduledTasks = new ScheduledTaskService({
       mainWindow.webContents.send(IPC.schedulesChanged)
     }
     triggerService?.sync()
+    void feishu?.reconcile()
   },
+  asksRequireHuman: () => feishu?.askRoutingActive ?? false,
   resolveSession: async (sessionId) => {
     const snapshot = await services.getSnapshot()
     const session = snapshot.sessions.find((item) => item.id === sessionId)
@@ -129,6 +138,23 @@ const scheduledTasks = new ScheduledTaskService({
 })
 scheduledTasks.setHookRelay(hookRelay)
 scheduledTasks.setApprovalBroker(approvals)
+const feishuService = new FeishuService({
+  config: feishuConfig,
+  tasks: scheduledTasks,
+  transport: createSdkTransport(),
+  registerApp: sdkRegisterApp,
+  onChange: (status) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(IPC.feishuStatusChanged, status)
+    }
+  },
+  onQrChange: (info) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(IPC.feishuQrChanged, info)
+    }
+  }
+})
+feishu = feishuService
 triggerService = new TriggerService({
   listTasks: () => scheduledTasks.list(),
   run: (id) => scheduledTasks.runNow(id),
@@ -465,13 +491,16 @@ if (!gotSingleInstanceLock) {
         if (interest) refreshData()
       }
     )
+    registerFeishuIpc(feishuService)
     registerBackgroundIpc(
       new BackgroundService(app.getPath('userData'), config)
     )
     void hookRelay.start().then((started) => {
       if (started) terminal.setHookRelay(hookRelay)
     })
-    void scheduledTasks.initialize().catch(() => undefined)
+    void scheduledTasks.initialize()
+      .then(() => feishuService.initialize())
+      .catch(() => undefined)
     if (localApiEnabled) void syncLocalApi()
     registerScreenshotShortcut()
     if (minimizeToTray) createTray()
@@ -507,6 +536,7 @@ app.on('before-quit', () => {
   approvals.dispose()
   void syncLocalApi()
   scheduledTasks.dispose()
+  void feishuService.dispose()
   terminal.dispose()
   void hookRelay.stop().catch(() => undefined)
   stopWatching?.()
