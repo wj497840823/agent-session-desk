@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type {
   ActionResult,
   FeishuConfigPatch,
@@ -354,7 +354,7 @@ export class FeishuService {
     const owner = this.stored.ownerOpenId
     if (!this.stored.enabled || !this.secret || !this.connected || !owner) return
     if (!(this.isAwayMode?.() ?? false)) return
-    const runId = randomUUID()
+    const runId = randomBytes(8).toString('hex')
     const taskId = `interactive-${runId}`
     const cardInput: FeishuAskCardInput = {
       taskId,

@@ -2127,6 +2127,9 @@ describe('FeishuService away mode interactive asks', () => {
     const { taskId, runId } = firstCardAction(card)
     expect(taskId).toBe(`interactive-${runId}`)
     expect(taskId.length).toBeLessThanOrEqual(80)
+    const form = (card.body as { elements: Array<Record<string, unknown>> }).elements.find((item) => item.tag === 'form') as { name: string; elements: Array<{ name?: string }> }
+    expect(form.name.length).toBeLessThanOrEqual(100)
+    expect(String(form.elements[1].name).length).toBeLessThanOrEqual(100)
     expect(ctx.transport.sent[0].uuid).toBe(feishuAskUuid('interactive', `${runId}:ou_owner`))
   })
 
