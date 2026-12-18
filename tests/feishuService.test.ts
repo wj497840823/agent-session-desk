@@ -1330,6 +1330,109 @@ describe('FeishuService QR registration', () => {
     expect(ctx.qr.at(-1)?.message).toBe('已取消扫码')
   })
 
+  it('clears awaiting QR connection state when config disables Feishu', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.transport.autoConnect = false
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-takeover-disable', expireIn: 600 })
+      return { appId: 'cli_awaiting', appSecret: 'sec_awaiting' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.message === '应用已创建，正在连接飞书…')
+    const oldHandlers = ctx.transport.handlers
+    await ctx.service.updateConfig({ enabled: false })
+    expect(ctx.qr.at(-1)?.state).toBe('cancelled')
+    expect(ctx.qr.at(-1)?.message).toBe('连接配置已更新，已结束本次扫码等待')
+    expect(ctx.service.status().enabled).toBe(false)
+    expect(ctx.service.status().connecting).toBe(false)
+    expect(ctx.service.status().connected).toBe(false)
+    const qrCount = ctx.qr.length
+    ctx.service.cancelRegister()
+    expect(ctx.qr.length).toBe(qrCount)
+    oldHandlers?.onStatus({ state: 'connected' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ctx.service.status().connected).toBe(false)
+    expect(ctx.qr.some((item) => item.state === 'success')).toBe(false)
+    expect(ctx.qr.at(-1)?.state).toBe('cancelled')
+  })
+
+  it('does not let a new config update hijack an awaiting QR registration', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.transport.autoConnect = false
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-takeover-creds', expireIn: 600 })
+      return { appId: 'cli_first_async', appSecret: 'sec_first_async' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.message === '应用已创建，正在连接飞书…')
+    await ctx.service.updateConfig({
+      enabled: true,
+      appId: 'cli_manual',
+      appSecret: 'sec_manual'
+    })
+    expect(ctx.qr.at(-1)?.state).toBe('cancelled')
+    expect(ctx.qr.at(-1)?.message).toBe('连接配置已更新，已结束本次扫码等待')
+    expect(ctx.transport.startInputs.at(-1)).toEqual({
+      appId: 'cli_manual',
+      appSecret: 'sec_manual'
+    })
+    const qrCount = ctx.qr.length
+    ctx.service.cancelRegister()
+    expect(ctx.qr.length).toBe(qrCount)
+    ctx.transport.status('connected')
+    await waitFor(() => ctx.service.status().connected)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ctx.qr.some((item) => item.state === 'success')).toBe(false)
+    expect(ctx.qr.at(-1)?.state).toBe('cancelled')
+    expect(ctx.service.status().appId).toBe('cli_manual')
+  })
+
+  it('records an observable error when rollback persist fails', async () => {
+    const ctx = await setup()
+    await seedConfig(ctx)
+    const originalWrite = ctx.config.write.bind(ctx.config)
+    let signalWriteStarted!: () => void
+    const writeStarted = new Promise<void>((resolve) => { signalWriteStarted = resolve })
+    let releaseWrite!: () => void
+    const gate = new Promise<void>((resolve) => { releaseWrite = resolve })
+    let writes = 0
+    ctx.config.write = async (config) => {
+      writes += 1
+      if (writes === 1) {
+        signalWriteStarted()
+        await gate
+        await originalWrite(config)
+        return
+      }
+      if (writes === 2) throw new Error('rollback disk full')
+      await originalWrite(config)
+    }
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-rollback-fail', expireIn: 600 })
+      return { appId: 'cli_cancelled', appSecret: 'sec_cancelled' }
+    })
+    const statusesBefore = ctx.statuses.length
+    await ctx.service.startRegister()
+    await writeStarted
+    const cancelled = ctx.service.cancelRegister()
+    expect(cancelled.state).toBe('cancelled')
+    releaseWrite()
+    const message = '回滚已取消的飞书配置失败，请重新保存设置'
+    await waitFor(() => ctx.service.status().lastError === message)
+    expect(ctx.qr.at(-1)?.state).toBe('error')
+    expect(ctx.qr.at(-1)?.message).toBe(message)
+    expect(
+      ctx.statuses.slice(statusesBefore).some((status) => status.lastError === message)
+    ).toBe(true)
+    const status = ctx.service.status()
+    expect(status.appId).toBe('cli_old')
+    expect(status.ownerOpenId).toBe('ou_old')
+    expect(status.enabled).toBe(true)
+    expect(status.configured).toBe(true)
+  })
+
   it('rejects invalid registration results without touching config', async () => {
     const ctx = await setup()
     await ctx.service.initialize()

@@ -114,7 +114,7 @@ export class FeishuService {
   private reconcileAgain = false
   private qr: FeishuQrInfo = { state: 'idle' }
   private registerAbort: AbortController | null = null
-  private qrAwaitingConnection = false
+  private qrAwaitingConnection: { epoch: number; controller: AbortController } | null = null
 
   constructor(options: FeishuServiceOptions) {
     this.config = options.config
@@ -253,9 +253,10 @@ export class FeishuService {
   }
 
   cancelRegister(): FeishuQrInfo {
-    const controller = this.registerAbort
+    const awaiting = this.qrAwaitingConnection
+    const controller = this.registerAbort ?? awaiting?.controller ?? null
     this.registerAbort = null
-    this.qrAwaitingConnection = false
+    this.qrAwaitingConnection = null
     if (controller) {
       controller.abort()
       if (!this.disposed) this.setQr({ state: 'cancelled', message: '已取消扫码' })
@@ -268,7 +269,7 @@ export class FeishuService {
     if (!registerApp) throw new Error('未提供飞书扫码创建接口')
     const previous = this.registerAbort
     this.registerAbort = null
-    this.qrAwaitingConnection = false
+    this.qrAwaitingConnection = null
     previous?.abort()
     const controller = new AbortController()
     this.registerAbort = controller
@@ -339,7 +340,15 @@ export class FeishuService {
           }
           if (this.disposed || this.registerAbort !== controller) {
             restore()
-            await this.persist().catch(() => undefined)
+            try {
+              await this.persist()
+            } catch {
+              const message = '回滚已取消的飞书配置失败，请重新保存设置'
+              this.lastError = message
+              this.touch()
+              this.emitStatus()
+              if (!this.disposed) this.setQr({ state: 'error', message })
+            }
             return
           }
           this.secret = appSecret
@@ -351,8 +360,15 @@ export class FeishuService {
         return
       }
       if (this.disposed || this.registerAbort !== controller) return
-      await this.applyConnection()
-      if (this.disposed || this.registerAbort !== controller) return
+      const epoch = await this.applyConnection()
+      if (
+        epoch === null ||
+        this.disposed ||
+        this.registerAbort !== controller ||
+        epoch !== this.connectionEpoch
+      ) {
+        return
+      }
       if (this.connected) {
         this.registerAbort = null
         this.setQr({ state: 'success', message: '应用已创建并连接' })
@@ -360,7 +376,7 @@ export class FeishuService {
         this.emitStatus()
         void this.reconcile()
       } else if (this.connecting) {
-        this.qrAwaitingConnection = true
+        this.qrAwaitingConnection = { epoch, controller }
         this.setQr({ state: 'waiting', message: '应用已创建，正在连接飞书…' })
         this.touch()
         this.emitStatus()
@@ -450,17 +466,25 @@ export class FeishuService {
     }
   }
 
-  private async applyConnection(): Promise<void> {
-    if (this.disposed) return
+  private async applyConnection(): Promise<number | null> {
+    const awaiting = this.qrAwaitingConnection
+    if (awaiting) {
+      this.qrAwaitingConnection = null
+      if (this.registerAbort === awaiting.controller) this.registerAbort = null
+      if (!this.disposed) {
+        this.setQr({ state: 'cancelled', message: '连接配置已更新，已结束本次扫码等待' })
+      }
+    }
+    if (this.disposed) return null
     const epoch = ++this.connectionEpoch
     this.connected = false
     this.connecting = false
     await this.transport.stop().catch(() => undefined)
-    if (epoch !== this.connectionEpoch) return
+    if (epoch !== this.connectionEpoch) return epoch
     if (!this.stored.enabled || !this.stored.appId.trim() || !this.secret) {
       this.touch()
       this.emitStatus()
-      return
+      return epoch
     }
     this.connecting = true
     this.touch()
@@ -475,13 +499,14 @@ export class FeishuService {
         }
       )
     } catch (error) {
-      if (epoch !== this.connectionEpoch) return
+      if (epoch !== this.connectionEpoch) return epoch
       this.connecting = false
       this.connected = false
       this.lastError = this.describeError(error)
       this.touch()
       this.emitStatus()
     }
+    return epoch
   }
 
   private handleTransportStatus(
@@ -489,13 +514,14 @@ export class FeishuService {
     status: { state: 'connecting' | 'connected' | 'disconnected'; error?: string }
   ): void {
     if (epoch !== this.connectionEpoch || this.disposed) return
+    const awaiting = this.qrAwaitingConnection
     if (status.state === 'connected') {
       this.connected = true
       this.connecting = false
       this.lastError = undefined
-      if (this.qrAwaitingConnection) {
-        this.qrAwaitingConnection = false
-        this.registerAbort = null
+      if (awaiting && awaiting.epoch === epoch) {
+        this.qrAwaitingConnection = null
+        if (this.registerAbort === awaiting.controller) this.registerAbort = null
         this.setQr({ state: 'success', message: '应用已创建并连接' })
       }
       this.touch()
@@ -510,9 +536,9 @@ export class FeishuService {
       this.connected = false
       this.connecting = false
       if (status.error) this.lastError = this.describeError(status.error)
-      if (this.qrAwaitingConnection) {
-        this.qrAwaitingConnection = false
-        this.registerAbort = null
+      if (awaiting && awaiting.epoch === epoch) {
+        this.qrAwaitingConnection = null
+        if (this.registerAbort === awaiting.controller) this.registerAbort = null
         const reason = status.error?.trim() || this.lastError?.trim() || '未知错误'
         this.setQr({ state: 'error', message: `应用已创建，但连接失败：${reason}` })
       }
