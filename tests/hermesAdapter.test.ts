@@ -118,6 +118,7 @@ describe('hermes adapter', () => {
     const first = sessions[0]
     expect(first.id).toMatch(HERMES_SESSION_ID_RE)
     expect(first.messageCount).toBeGreaterThan(0)
-    expect(first.startedAt).toBeGreaterThan(0)
+    expect(Number.isFinite(first.startedAt)).toBe(true)
+    expect(first.startedAt).toBeGreaterThanOrEqual(0)
   })
 })

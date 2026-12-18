@@ -78,6 +78,7 @@ export function rangeSelection(
 }
 
 export function formatRelativeTime(timestamp: number, now = Date.now()): string {
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return '未知时间'
   const diff = now - timestamp
   if (diff < 60_000) return '刚刚'
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`

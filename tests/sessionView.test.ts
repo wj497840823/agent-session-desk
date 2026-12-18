@@ -147,4 +147,10 @@ describe('formatRelativeTime', () => {
       '2025-10-02'
     )
   })
+
+  it('returns unknown for missing or invalid timestamps', () => {
+    expect(formatRelativeTime(0, now)).toBe('未知时间')
+    expect(formatRelativeTime(-1, now)).toBe('未知时间')
+    expect(formatRelativeTime(Number.NaN, now)).toBe('未知时间')
+  })
 })
