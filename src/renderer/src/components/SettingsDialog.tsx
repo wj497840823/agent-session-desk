@@ -638,7 +638,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
             <span>
               <strong>启用飞书决策</strong>
               <small>
-                开启后定时任务的提问会发到飞书，回复后自动续跑原会话；无人值守仍自动同意权限请求，但提问不再自动回答（连续自动回答上限暂不生效）。
+                这里控制飞书连接与消息通道（以及离开模式下交互会话的飞书接管）。定时任务只有在任务编辑里选择「飞书决策」模式时，提问才会发到飞书等待回复；选择「无人值守」的任务仍自动回答提问。
               </small>
             </span>
           </label>

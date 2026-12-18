@@ -162,6 +162,44 @@ describe('ScheduledTaskService', () => {
     expect(command.feishuColor).toBeUndefined()
   })
 
+  it('normalizes feishuDecision per task type', async () => {
+    const { project, userData, service } = await fixture()
+    const base = {
+      name: '飞书决策',
+      enabled: false,
+      projectPath: project,
+      type: 'claude' as const,
+      prompt: 'check',
+      permissionMode: 'plan' as const,
+      schedule: { kind: 'daily' as const, time: '09:00' }
+    }
+    const task = await service.create({
+      ...base,
+      autoApprove: true,
+      feishuDecision: true
+    })
+    expect(task.feishuDecision).toBe(true)
+
+    const restored = new ScheduledTaskService({ userData })
+    services.push(restored)
+    await restored.initialize()
+    expect(restored.list().find((item) => item.id === task.id)?.feishuDecision).toBe(true)
+
+    const plain = await service.create({ ...base, name: '默认任务' })
+    expect(plain.feishuDecision).toBeUndefined()
+
+    const command = await service.create({
+      name: '命令任务',
+      enabled: false,
+      projectPath: project,
+      type: 'command',
+      command: 'echo ok',
+      schedule: { kind: 'daily', time: '09:00' },
+      feishuDecision: true
+    })
+    expect(command.feishuDecision).toBeUndefined()
+  })
+
   it('cancels a running task and records it as cancelled', async () => {
     const { project, service } = await fixture()
     const task = await service.create({

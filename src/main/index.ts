@@ -127,7 +127,7 @@ const scheduledTasks = new ScheduledTaskService({
     triggerService?.sync()
     void feishu?.reconcile()
   },
-  asksRequireHuman: () => feishu?.askRoutingActive ?? false,
+  asksRequireHuman: (task) => task.feishuDecision === true,
   resolveSession: async (sessionId) => {
     const snapshot = await services.getSnapshot()
     const session = snapshot.sessions.find((item) => item.id === sessionId)

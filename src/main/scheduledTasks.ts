@@ -126,8 +126,8 @@ export interface ScheduledTaskServiceOptions {
   retryGiveUpAt?: number
   hookRelay?: HookRelayLike
   approvalBroker?: ApprovalBroker
-  /** 为真时 claudeview 提问一律挂起等人工回答（飞书决策启用时）。 */
-  asksRequireHuman?: () => boolean
+  /** 为真时 claudeview 提问一律挂起等人工回答（任务启用飞书决策时）。 */
+  asksRequireHuman?: (task: ScheduledTask) => boolean
 }
 
 function endStream(stream: ReturnType<typeof createWriteStream> | null): Promise<void> {
@@ -371,7 +371,7 @@ export class ScheduledTaskService {
   private readonly retryGiveUpOverride: number | null
   private hookRelay: HookRelayLike | null
   private approvalBroker: ApprovalBroker | null
-  private readonly asksRequireHuman: () => boolean
+  private readonly asksRequireHuman: (task: ScheduledTask) => boolean
   private tasks = new Map<string, StoredTask>()
   private running = new Map<string, RunningTask>()
   private starting = new Set<string>()
@@ -1047,6 +1047,7 @@ export class ScheduledTaskService {
             ? task.pauseReason.slice(0, 200)
             : undefined,
           autoApprove: task.autoApprove === true ? true : undefined,
+          feishuDecision: task.type === 'claude' && task.feishuDecision === true ? true : undefined,
           autoAnswerLimit: task.autoApprove === true
             ? (typeof task.autoAnswerLimit === 'number' && Number.isInteger(task.autoAnswerLimit) &&
               task.autoAnswerLimit >= 1 && task.autoAnswerLimit <= MAX_AUTO_ANSWER_LIMIT
@@ -1153,6 +1154,7 @@ export class ScheduledTaskService {
         maxBudgetUsd: undefined,
         autoApprove: undefined,
         autoAnswerLimit: undefined,
+        feishuDecision: undefined,
         feishuTag: undefined,
         feishuColor: undefined,
         timeoutMinutes: timeoutValue,
@@ -1213,6 +1215,7 @@ export class ScheduledTaskService {
       maxBudgetUsd,
       autoApprove: autoApprove || undefined,
       autoAnswerLimit: autoApprove ? (autoAnswerLimit ?? DEFAULT_AUTO_ANSWER_LIMIT) : undefined,
+      feishuDecision: input.feishuDecision === true ? true : undefined,
       feishuTag,
       feishuColor,
       timeoutMinutes: timeoutValue,
@@ -1456,7 +1459,7 @@ export class ScheduledTaskService {
         const limit = task.autoAnswerLimit ?? DEFAULT_AUTO_ANSWER_LIMIT
         const streak = this.autoAnswerStreak.get(task.id) ?? 0
         const paused = task.pausedUntil !== undefined && task.pausedUntil > endedAt
-        if (this.asksRequireHuman()) {
+        if (this.asksRequireHuman(task)) {
           task.pendingAsk = {
             runId,
             sessionId: result.sessionId,

@@ -15,6 +15,7 @@ import {
   X
 } from 'lucide-react'
 import type {
+  FeishuStatus,
   ScheduledTask,
   ScheduledTaskActiveRun,
   ScheduledTaskInput,
@@ -70,6 +71,7 @@ interface FormState {
   feishuTag: string
   feishuColor: string
   autoApprove: boolean
+  feishuDecision: boolean
   autoAnswerLimit: string
   timeoutMinutes: string
   retryMinutes: string
@@ -120,6 +122,7 @@ function defaultForm(): FormState {
     feishuTag: '',
     feishuColor: '',
     autoApprove: false,
+    feishuDecision: false,
     autoAnswerLimit: '3',
     timeoutMinutes: '60',
     retryMinutes: '5',
@@ -151,6 +154,7 @@ function formFromTask(task: ScheduledTask): FormState {
     feishuTag: task.feishuTag ?? '',
     feishuColor: task.feishuColor ?? '',
     autoApprove: task.autoApprove === true,
+    feishuDecision: task.feishuDecision === true,
     autoAnswerLimit: String(task.autoAnswerLimit ?? 3),
     timeoutMinutes: String(task.timeoutMinutes ?? 60),
     retryMinutes: String(task.retryMinutes ?? 5),
@@ -237,7 +241,7 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
   const [logLoading, setLogLoading] = useState(false)
   const [usage, setUsage] = useState<UsageSummary | null>(null)
   const [usageLoading, setUsageLoading] = useState(false)
-  const [feishuRouting, setFeishuRouting] = useState(false)
+  const [feishuStatus, setFeishuStatus] = useState<FeishuStatus | null>(null)
 
   const load = async (): Promise<void> => {
     setLoading(true)
@@ -272,18 +276,18 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
 
   useEffect(() => {
     if (!open) {
-      setFeishuRouting(false)
+      setFeishuStatus(null)
       return undefined
     }
-    setFeishuRouting(false)
+    setFeishuStatus(null)
     let cancelled = false
-    const sync = (active: boolean): void => {
-      if (!cancelled) setFeishuRouting(active)
+    const sync = (status: FeishuStatus | null): void => {
+      if (!cancelled) setFeishuStatus(status)
     }
     void window.api.getFeishuStatus()
-      .then((status) => sync(status.askRoutingActive))
-      .catch(() => sync(false))
-    const off = window.api.onFeishuStatusChanged((status) => sync(status.askRoutingActive))
+      .then((status) => sync(status))
+      .catch(() => sync(null))
+    const off = window.api.onFeishuStatusChanged((status) => sync(status))
     return () => {
       cancelled = true
       off()
@@ -307,6 +311,26 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
       return title ? `→ ${title.length > 14 ? `${title.slice(0, 14)}…` : title}` : '→ 已有会话'
     }
     return task.sessionMode === 'resume' ? '→ 专用会话' : '→ 新建会话'
+  }
+  const decisionMode: 'default' | 'unattended' | 'feishu' = form.feishuDecision
+    ? 'feishu'
+    : form.autoApprove
+      ? 'unattended'
+      : 'default'
+  const changeDecisionMode = (next: 'default' | 'unattended' | 'feishu'): void => {
+    setForm({
+      ...form,
+      autoApprove: next !== 'default',
+      feishuDecision: next === 'feishu'
+    })
+  }
+  const feishuConnectionHint = (): string => {
+    if (!feishuStatus || !feishuStatus.enabled || !feishuStatus.configured) {
+      return '当前飞书决策未启用或未完成配置，提问会留在应用内待处理。'
+    }
+    if (!feishuStatus.connected) return '当前飞书未连接，提问会留在应用内待处理。'
+    if (!feishuStatus.ownerBound) return '当前飞书尚未绑定接收人，提问会留在应用内待处理。'
+    return '飞书已连接并已绑定，提问会发到飞书等待你的回复。'
   }
 
   useEffect(() => {
@@ -402,6 +426,7 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
               feishuTag: form.feishuTag.trim() || undefined,
               feishuColor: (form.feishuColor || undefined) as FeishuCardColor | undefined,
               autoApprove: form.autoApprove || undefined,
+              feishuDecision: form.feishuDecision || undefined,
               autoAnswerLimit: form.autoApprove ? Number(form.autoAnswerLimit) : undefined,
               sessionMode: form.sessionMode,
               resumeSessionId: form.sessionMode === 'existing' ? form.resumeSessionId : undefined
@@ -655,12 +680,17 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
                         <span>{projectName(task.projectPath)}</span>
                         <span>·</span>
                         <span>下次：{formatTime(task.nextRun)}</span>
-                        {task.autoApprove && (
+                        {task.feishuDecision ? (
+                          <>
+                            <span>·</span>
+                            <span title="自动同意权限请求，提问发到飞书等待人工回复">飞书决策</span>
+                          </>
+                        ) : task.autoApprove ? (
                           <>
                             <span>·</span>
                             <span title="自动同意权限请求并自动回答提问">无人值守</span>
                           </>
-                        )}
+                        ) : null}
                         {task.trigger && (
                           <>
                             <span>·</span>
@@ -857,39 +887,68 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
                       bypassPermissions 会跳过所有权限检查，仅建议在隔离环境使用；公司策略可能禁用。
                     </p>
                   )}
-                  <label className="settings-check">
-                    <input
-                      type="checkbox"
-                      checked={form.autoApprove}
-                      onChange={(event) => setForm({ ...form, autoApprove: event.target.checked })}
-                    />
-                    <span>
-                      <strong>无人值守</strong>
-                      <small>自动同意权限请求，并自动回答任务的提问；运行时不再等待人工确认。</small>
-                    </span>
-                  </label>
-                  {feishuRouting && (
+                  <div className="settings-field">
+                    <span>决策模式</span>
+                    <label className="settings-check">
+                      <input
+                        type="radio"
+                        name="decisionMode"
+                        checked={decisionMode === 'default'}
+                        onChange={() => changeDecisionMode('default')}
+                      />
+                      <span>
+                        <strong>默认</strong>
+                        <small>不自动同意权限，提问留在应用内待处理。</small>
+                      </span>
+                    </label>
+                    <label className="settings-check">
+                      <input
+                        type="radio"
+                        name="decisionMode"
+                        checked={decisionMode === 'unattended'}
+                        onChange={() => changeDecisionMode('unattended')}
+                      />
+                      <span>
+                        <strong>无人值守</strong>
+                        <small>自动同意权限请求，并自动回答提问（连续自动回答上限 1–20，默认 3）。</small>
+                      </span>
+                    </label>
+                    <label className="settings-check">
+                      <input
+                        type="radio"
+                        name="decisionMode"
+                        checked={decisionMode === 'feishu'}
+                        onChange={() => changeDecisionMode('feishu')}
+                      />
+                      <span>
+                        <strong>飞书决策</strong>
+                        <small>自动同意权限请求，提问发到飞书等待你的回复（不自动回答）。</small>
+                      </span>
+                    </label>
+                  </div>
+                  {decisionMode === 'feishu' && (
+                    <>
+                      <p className="dialog-hint">
+                        飞书决策：提问会发到飞书等待你回复；请确认已在「设置 → 飞书决策」启用并连接飞书，未连接或未绑定时提问会留在应用内待处理。
+                      </p>
+                      <p className="dialog-hint">{feishuConnectionHint()}</p>
+                    </>
+                  )}
+                  {decisionMode !== 'default' && (
                     <p className="dialog-hint">
-                      {form.autoApprove
-                        ? '飞书决策已启用：提问将发往飞书等待人工回复，连续自动回答上限暂不生效。'
-                        : '飞书决策已启用：任务提问将发往飞书等待人工回复。'}
+                      开启后该任务运行期间的所有工具操作都会自动放行，请只在可信项目中使用。
                     </p>
                   )}
-                  {form.autoApprove && (
-                    <>
-                      <label className="settings-field">
-                        <span>连续自动回答上限</span>
-                        <input
-                          value={form.autoAnswerLimit}
-                          inputMode="numeric"
-                          onChange={(event) => setForm({ ...form, autoAnswerLimit: event.target.value })}
-                          placeholder="1–20"
-                        />
-                      </label>
-                      <p className="dialog-hint">
-                        开启后该任务运行期间的所有工具操作都会自动放行，请只在可信项目中使用。
-                      </p>
-                    </>
+                  {decisionMode === 'unattended' && (
+                    <label className="settings-field">
+                      <span>连续自动回答上限</span>
+                      <input
+                        value={form.autoAnswerLimit}
+                        inputMode="numeric"
+                        onChange={(event) => setForm({ ...form, autoAnswerLimit: event.target.value })}
+                        placeholder="1–20"
+                      />
+                    </label>
                   )}
                   {form.sessionMode === 'existing' && (
                     <label className="settings-field">

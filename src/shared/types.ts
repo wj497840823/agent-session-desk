@@ -259,7 +259,7 @@ export interface FeishuStatus {
   ownerBound: boolean
   connected: boolean
   connecting: boolean
-  /** enabled 且凭证有效时为真；此时无人值守任务的提问一律等待人工回答。 */
+  /** enabled 且凭证有效时为真；用于启用飞书连接及交互会话的飞书接管功能。 */
   askRoutingActive: boolean
   lastError?: string
   updatedAt: number
@@ -347,7 +347,9 @@ export interface ScheduledTask {
   maxRetries?: number
   /** 无人值守：自动同意权限请求并自动回答任务提问。 */
   autoApprove?: boolean
-  /** 连续自动回答上限，仅在 autoApprove 为真时有效。 */
+  /** 飞书决策：自动同意权限请求，任务提问始终发到飞书等待人工回复（覆盖自动回答）。 */
+  feishuDecision?: boolean
+  /** 连续自动回答上限，仅在 autoApprove 为真且未启用飞书决策时有效。 */
   autoAnswerLimit?: number
   /** 飞书卡片可选标签，显示在问题标题前。 */
   feishuTag?: string

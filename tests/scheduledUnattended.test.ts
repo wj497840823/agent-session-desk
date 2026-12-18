@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApprovalBroker } from '../src/main/approvalBroker'
 import { ScheduledTaskService } from '../src/main/scheduledTasks'
 import type { HookRelayHandler, HookRelayLike } from '../src/main/hookRelay'
+import type { ScheduledTask } from '@shared/types'
 import { tempDir } from './helpers'
 
 const dirs: string[] = []
@@ -51,7 +52,7 @@ const REPLY_SCRIPT = [
 async function fixture(replies: unknown[], serviceOptions: {
   hookRelay?: HookRelayLike
   approvalBroker?: ApprovalBroker
-  asksRequireHuman?: () => boolean
+  asksRequireHuman?: (task: ScheduledTask) => boolean
 } = {}, script = REPLY_SCRIPT) {
   const dir = await tempDir()
   dirs.push(dir)
@@ -317,6 +318,56 @@ describe('scheduled task unattended mode', () => {
         { text: 'done' }
       ],
       { asksRequireHuman: () => false }
+    )
+    const task = await createTask(project, service, { autoApprove: true })
+
+    await service.runNow(task.id)
+    await waitFor(() => service.runs(task.id).length === 2 &&
+      service.list().find((item) => item.id === task.id)?.running === false)
+    expect(service.list().find((item) => item.id === task.id)?.pendingAsk).toBeUndefined()
+  })
+
+  it('holds asks for a human when the task enables feishuDecision', async () => {
+    const { project, service } = await fixture(
+      [
+        { ask: { title: '选哪个', text: '请选择', options: ['A', '推荐 B'] } },
+        { text: 'done' }
+      ],
+      { asksRequireHuman: (task) => task.feishuDecision === true }
+    )
+    const task = await createTask(project, service, {
+      autoApprove: true,
+      feishuDecision: true,
+      autoAnswerLimit: 3
+    })
+
+    await service.runNow(task.id)
+    await waitFor(() => {
+      const current = service.list().find((item) => item.id === task.id)
+      return Boolean(current?.pendingAsk) && current?.running === false
+    })
+
+    expect(service.runs(task.id)).toHaveLength(1)
+    const current = service.list().find((item) => item.id === task.id)!
+    expect(current.pendingAsk?.title).toBe('选哪个')
+    expect(current.pendingAsk?.options).toEqual(['A', '推荐 B'])
+    const log = await service.readLog(task.id, service.runs(task.id)[0].id)
+    expect(log.content).toContain('[等待回答] 已启用飞书决策，等待人工回复')
+
+    const answer = await service.answerAsk(task.id, { choice: 1 })
+    expect(answer.ok).toBe(true)
+    await waitFor(() => service.runs(task.id).length === 2 &&
+      service.list().find((item) => item.id === task.id)?.running === false)
+    expect(service.list().find((item) => item.id === task.id)?.pendingAsk).toBeUndefined()
+  })
+
+  it('auto-answers normally when feishuDecision is not enabled for the task', async () => {
+    const { project, service } = await fixture(
+      [
+        { ask: { title: '选哪个', text: '请选择', options: ['A', '推荐 B'] } },
+        { text: 'done' }
+      ],
+      { asksRequireHuman: (task) => task.feishuDecision === true }
     )
     const task = await createTask(project, service, { autoApprove: true })
 
