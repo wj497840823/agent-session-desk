@@ -1,6 +1,6 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ScheduledTaskService, taskTimeoutMs } from '../src/main/scheduledTasks'
 import { tempDir } from './helpers'
 
@@ -147,6 +147,99 @@ describe('scheduled task retry now', () => {
     const result = await service.retryNow(task.id)
     expect(result.ok).toBe(false)
     expect(result.message).toContain('没有待重试')
+  })
+
+  it('keeps the queued retry and does not start a run when saving fails', async () => {
+    const { project, service } = await fixture({
+      failFirst: true,
+      service: { tickMs: 60_000 }
+    })
+    const task = await createTask(project, service)
+    await service.runNow(task.id)
+    await waitFor(() => {
+      const current = service.list().find((item) => item.id === task.id)
+      return current?.lastRun?.status === 'failed' && Boolean(current.retry) && !current.running
+    })
+    const before = service.list().find((item) => item.id === task.id)!
+
+    const save = vi.spyOn(service as unknown as { save(): Promise<void> }, 'save')
+      .mockRejectedValueOnce(new Error('disk full'))
+    try {
+      await expect(service.retryNow(task.id)).rejects.toThrow('disk full')
+    } finally {
+      save.mockRestore()
+    }
+
+    const after = service.list().find((item) => item.id === task.id)!
+    expect(after.retry).toEqual(before.retry)
+    expect(after.running).toBe(false)
+    expect(service.runs(task.id)).toHaveLength(1)
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(service.runs(task.id)).toHaveLength(1)
+  })
+
+  it('blocks task edits while run now is saving the queued retry state', async () => {
+    const { project, service } = await fixture({
+      failFirst: true,
+      service: { tickMs: 60_000 }
+    })
+    const task = await createTask(project, service)
+    await service.runNow(task.id)
+    await waitFor(() => {
+      const current = service.list().find((item) => item.id === task.id)
+      return current?.lastRun?.status === 'failed' && Boolean(current.retry) && !current.running
+    })
+
+    const proto = Object.getPrototypeOf(service) as { save(): Promise<void> }
+    const originalSave = proto.save.bind(service)
+    let releaseSave: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => { releaseSave = resolve })
+    let enteredSave: () => void = () => undefined
+    const saveEntered = new Promise<void>((resolve) => { enteredSave = resolve })
+    const save = vi.spyOn(service as unknown as { save(): Promise<void> }, 'save')
+      .mockImplementationOnce(async () => {
+        enteredSave()
+        await gate
+        await originalSave()
+      })
+    const run = service.runNow(task.id)
+    try {
+      await saveEntered
+      await expect(service.setEnabled(task.id, false)).rejects.toThrow('任务正在运行')
+    } finally {
+      releaseSave()
+      await run
+      save.mockRestore()
+    }
+    await waitFor(() => service.runs(task.id).length === 2 &&
+      service.list().find((item) => item.id === task.id)?.running === false)
+  })
+
+  it('keeps the queued retry when run now fails to save', async () => {
+    const { project, service } = await fixture({
+      failFirst: true,
+      service: { tickMs: 60_000 }
+    })
+    const task = await createTask(project, service)
+    await service.runNow(task.id)
+    await waitFor(() => {
+      const current = service.list().find((item) => item.id === task.id)
+      return current?.lastRun?.status === 'failed' && Boolean(current.retry) && !current.running
+    })
+    const before = service.list().find((item) => item.id === task.id)!
+
+    const save = vi.spyOn(service as unknown as { save(): Promise<void> }, 'save')
+      .mockRejectedValueOnce(new Error('disk full'))
+    try {
+      await expect(service.runNow(task.id)).rejects.toThrow('disk full')
+    } finally {
+      save.mockRestore()
+    }
+
+    const after = service.list().find((item) => item.id === task.id)!
+    expect(after.retry).toEqual(before.retry)
+    expect(after.running).toBe(false)
+    expect(service.runs(task.id)).toHaveLength(1)
   })
 
   it('stores per-task timeout and retry settings with defaults and validation', async () => {

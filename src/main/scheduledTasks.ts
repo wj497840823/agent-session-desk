@@ -672,17 +672,35 @@ export class ScheduledTaskService {
     if (sessionId && this.isSessionRunning(sessionId, id)) {
       return { ok: false, message: '该会话正在被另一个定时任务使用' }
     }
+    let reserved = false
     if (task.retry) {
+      const pendingRetry = task.retry
+      const previousNextRun = task.nextRun
+      const previousUpdatedAt = task.updatedAt
       // A manual run supersedes the queued retry; it starts a fresh attempt.
       task.retry = undefined
       task.nextRun = task.enabled
         ? computeNextRun(task.schedule, this.now(), task.lastRun?.startedAt)
         : undefined
       task.updatedAt = this.now()
-      await this.save()
+      // Reserve before awaiting save so the scheduler tick and concurrent
+      // edits cannot race with the persisted state.
+      this.starting.add(task.id)
+      try {
+        await this.save()
+      } catch (error) {
+        this.starting.delete(task.id)
+        task.retry = pendingRetry
+        if (previousNextRun === undefined) delete task.nextRun
+        else task.nextRun = previousNextRun
+        task.updatedAt = previousUpdatedAt
+        throw error
+      }
+      reserved = true
       this.emitChange()
     }
-    void this.startRun(task, true).catch(() => undefined)
+    void this.startRun(task, true, false, reserved ? { reserved: true } : {})
+      .catch(() => undefined)
     return { ok: true }
   }
 
@@ -706,6 +724,10 @@ export class ScheduledTaskService {
     if (sessionId && this.isSessionRunning(sessionId, id)) {
       return { ok: false, message: '该会话正在被另一个定时任务使用，请稍后再试' }
     }
+    const previousNextRun = task.nextRun
+    const previousPausedUntil = task.pausedUntil
+    const previousPauseReason = task.pauseReason
+    const previousUpdatedAt = task.updatedAt
     task.retry = undefined
     // Recompute the next occurrence from this run instead of keeping the old
     // queued retry time (which may be far in the future after a pause).
@@ -713,15 +735,29 @@ export class ScheduledTaskService {
     delete task.pausedUntil
     delete task.pauseReason
     task.updatedAt = this.now()
-    // Mark the task as starting before awaiting save so a scheduler tick
-    // cannot recompute nextRun from the failed run in between.
-    const started = this.startRun(task, true, false, {
-      ...(sessionId ? { sessionId } : {}),
-      attempt: retry.attempt
-    })
-    await this.save()
+    // Reserve the task before awaiting save so a scheduler tick or concurrent
+    // edit cannot touch it in between; roll back if persisting fails.
+    this.starting.add(task.id)
+    try {
+      await this.save()
+    } catch (error) {
+      this.starting.delete(task.id)
+      task.retry = retry
+      if (previousNextRun === undefined) delete task.nextRun
+      else task.nextRun = previousNextRun
+      if (previousPausedUntil === undefined) delete task.pausedUntil
+      else task.pausedUntil = previousPausedUntil
+      if (previousPauseReason === undefined) delete task.pauseReason
+      else task.pauseReason = previousPauseReason
+      task.updatedAt = previousUpdatedAt
+      throw error
+    }
     this.emitChange()
-    void started.catch(() => undefined)
+    void this.startRun(task, true, false, {
+      ...(sessionId ? { sessionId } : {}),
+      attempt: retry.attempt,
+      reserved: true
+    }).catch(() => undefined)
     return { ok: true, message: '已开始重试' }
   }
 
@@ -758,17 +794,30 @@ export class ScheduledTaskService {
     if (!text) return { ok: false, message: '请选择或输入回答' }
     if (!ask.sessionId) return { ok: false, message: '无法续接原会话，请忽略本次提问' }
 
+    const previousAsk = ask
+    const previousStreak = this.autoAnswerStreak.get(id)
+    const previousUpdatedAt = task.updatedAt
     delete task.pendingAsk
     this.autoAnswerStreak.delete(id)
     task.updatedAt = this.now()
-    await this.save()
+    this.starting.add(task.id)
+    try {
+      await this.save()
+    } catch (error) {
+      this.starting.delete(task.id)
+      task.pendingAsk = previousAsk
+      if (previousStreak !== undefined) this.autoAnswerStreak.set(id, previousStreak)
+      task.updatedAt = previousUpdatedAt
+      throw error
+    }
     this.emitChange()
     const prompt =
         `用户回答了你的问题「${ask.title}」：${text}。` +
         '请基于这个回答继续完成原来的任务；如果任务已经完成，请简要说明结果。'
     void this.startRun(task, true, false, {
       sessionId: ask.sessionId,
-      prompt
+      prompt,
+      reserved: true
     }).catch(() => undefined)
     return { ok: true, message: '已提交回答，任务继续运行' }
   }
@@ -1378,9 +1427,11 @@ export class ScheduledTaskService {
     task: StoredTask,
     manual = false,
     retry = false,
-    overrides: { sessionId?: string; prompt?: string; attempt?: number } = {}
+    overrides: { sessionId?: string; prompt?: string; attempt?: number; reserved?: boolean } = {}
   ): Promise<void> {
-    if (this.busy(task.id)) return
+    if (overrides.reserved === true) {
+      if (!this.starting.has(task.id) || this.running.has(task.id)) return
+    } else if (this.busy(task.id)) return
     const attempt = overrides.attempt ?? (retry ? Math.max(1, task.retry?.attempt ?? 1) : 1)
     const retrySessionId = retry ? task.retry?.sessionId : undefined
     delete task.retry

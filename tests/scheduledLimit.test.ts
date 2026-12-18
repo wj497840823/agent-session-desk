@@ -27,7 +27,7 @@ async function waitFor(check: () => boolean, timeout = 10_000): Promise<void> {
   throw new Error('Timed out waiting for scheduled task state')
 }
 
-async function fixture() {
+async function fixture(options: { now?: () => number } = {}) {
   const dir = await tempDir()
   dirs.push(dir)
   const project = join(dir, 'project')
@@ -81,6 +81,7 @@ process.exit(1)
   const service = new ScheduledTaskService({
     userData,
     notify,
+    ...(options.now ? { now: options.now } : {}),
     tickMs: 20,
     retryBaseMs: 40,
     retryMaxMs: 80,
@@ -93,8 +94,10 @@ process.exit(1)
 
 describe('Claude usage limit', () => {
   it('queues the run until the reported reset time, then continues', async () => {
-    const { project, service, notify } = await fixture()
-    const resetsAt = Date.now() + 300
+    const base = Date.now()
+    let clock = base
+    const { project, service, notify } = await fixture({ now: () => clock })
+    const resetsAt = base + 60_000
     process.env.FAKE_RESETS_AT = String(resetsAt)
     const task = await service.create({
       name: '额度任务',
@@ -124,6 +127,10 @@ describe('Claude usage limit', () => {
       String(title).includes('定时任务失败')
     )).toBe(false)
 
+    // 时钟到达重置时间后才应自动续跑（不依赖真实等待）。
+    await new Promise((resolve) => setTimeout(resolve, 60))
+    expect(service.runs(task.id)).toHaveLength(1)
+    clock = Math.ceil(resetsAt / 1_000) * 1_000 + 1
     await waitFor(() => {
       const current = service.list().find((item) => item.id === task.id)
       return current?.lastRun?.status === 'success' && current.retry === undefined
