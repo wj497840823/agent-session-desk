@@ -8,7 +8,19 @@ Windows / macOS 上的 Claude Code / Hermes 会话工作台。[GitHub 仓库](ht
 
 支持项目展开与会话定位、多个对话标签、搜索收藏、截图/文件附件，以及核验后的本机文件打开与定位。
 
-开源许可：[MIT](LICENSE)。开发协作见 [CONTRIBUTING.md](CONTRIBUTING.md)，首次上传和 EXE 发布见 [GitHub 发布指南](docs/github-publishing.md)。
+开源许可：[MIT](LICENSE)。功能截图与操作演示见 [docs/demo-guide.md](docs/demo-guide.md)。开发协作见 [CONTRIBUTING.md](CONTRIBUTING.md)，首次上传和 EXE 发布见 [GitHub 发布指南](docs/github-publishing.md)。
+
+## 界面预览
+
+[![主界面总览](docs/demo-images/01-main-overview.png)](docs/demo-guide.md)
+
+| 会话记录与工具调用 | 内嵌终端 |
+|---|---|
+| [![会话记录](docs/demo-images/02-session-record-tools.png)](docs/demo-guide.md) | [![内嵌终端](docs/demo-images/05-embedded-terminal.png)](docs/demo-guide.md) |
+| **定时任务** | **Git 变更面板** |
+| [![定时任务](docs/demo-images/10-scheduled-tasks.png)](docs/demo-guide.md) | [![Git 变更面板](docs/demo-images/09-git-panel.png)](docs/demo-guide.md) |
+
+完整 22 张界面截图与每个功能的操作示例见 **[使用演示 docs/demo-guide.md](docs/demo-guide.md)**，覆盖项目与会话管理、搜索、对话终端、Hermes 引擎、Git 变更、定时任务、待处理收件箱、设置、离开模式与飞书决策、本地 HTTP 接口等。
 
 ## 直接使用
 
