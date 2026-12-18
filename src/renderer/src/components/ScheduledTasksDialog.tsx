@@ -37,7 +37,7 @@ const PERMISSION_OPTIONS: Array<{ value: TerminalPermissionMode; label: string }
   { value: 'acceptEdits', label: 'acceptEdits — 自动接受编辑' },
   { value: 'dontAsk', label: 'dontAsk — 不询问' },
   { value: 'bypassPermissions', label: 'bypassPermissions — 跳过全部权限检查（危险）' },
-  { value: 'follow', label: '跟随 Claude 设置' }
+  { value: 'follow', label: '跟随引擎设置（Claude/Hermes 各自默认）' }
 ]
 
 type Mode = 'list' | 'edit' | 'logs' | 'usage'

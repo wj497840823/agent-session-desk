@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
 import remarkGfm from 'remark-gfm'
 import type { SessionDetail } from '@shared/types'
@@ -34,6 +34,11 @@ function formatClock(timestamp: number): string {
     minute: '2-digit'
   })
 }
+
+const REMARK_PLUGINS = [remarkGfm]
+const REHYPE_PLUGINS = [rehypeHighlight]
+const urlTransform = (url: string): string =>
+  parseFileReference(url) ? url : defaultUrlTransform(url)
 
 function formatFull(timestamp: number): string {
   if (!timestamp) return ''
@@ -89,7 +94,23 @@ export default function MessageStream({
   }, [detail.key, targetUuid, start])
 
   const events = detail.events.slice(start)
-  const context = { sessionKey: detail.key }
+  const context = useMemo(() => ({ sessionKey: detail.key }), [detail.key])
+  const components = useMemo<Components>(
+    () => ({
+      pre: CodeBlock,
+      a: ({ href, children }) => href?.startsWith('#') ? <a href={href}>{children}</a> :
+        <FileLink reference={href ?? ''} context={context}>{children}</FileLink>,
+      img: ({ src, alt }) => <FileLink reference={typeof src === 'string' ? src : ''} context={context}>{alt || '打开图片'}</FileLink>,
+      p: ({ children }) => <p>{fileTextChildren(context, children)}</p>,
+      li: ({ children }) => <li>{fileTextChildren(context, children)}</li>,
+      strong: ({ children }) => <strong>{fileTextChildren(context, children)}</strong>,
+      code: ({ children, className }) => <code className={className}>{
+        !className && typeof children === 'string' && !children.includes('\n')
+          ? <FileText text={children} context={context} /> : children
+      }</code>
+    }),
+    [context]
+  )
 
   return (
     <div className="message-stream" ref={containerRef}>
@@ -144,22 +165,10 @@ export default function MessageStream({
             </div>
             <div className="bubble markdown">
               <ReactMarkdown
-                remarkPlugins={[remarkGfm]}
-                rehypePlugins={[rehypeHighlight]}
-                urlTransform={(url) => parseFileReference(url) ? url : defaultUrlTransform(url)}
-                components={{
-                  pre: CodeBlock,
-                  a: ({ href, children }) => href?.startsWith('#') ? <a href={href}>{children}</a> :
-                    <FileLink reference={href ?? ''} context={context}>{children}</FileLink>,
-                  img: ({ src, alt }) => <FileLink reference={typeof src === 'string' ? src : ''} context={context}>{alt || '打开图片'}</FileLink>,
-                  p: ({ children }) => <p>{fileTextChildren(context, children)}</p>,
-                  li: ({ children }) => <li>{fileTextChildren(context, children)}</li>,
-                  strong: ({ children }) => <strong>{fileTextChildren(context, children)}</strong>,
-                  code: ({ children, className }) => <code className={className}>{
-                    !className && typeof children === 'string' && !children.includes('\n')
-                      ? <FileText text={children} context={context} /> : children
-                  }</code>
-                }}
+                remarkPlugins={REMARK_PLUGINS}
+                rehypePlugins={REHYPE_PLUGINS}
+                urlTransform={urlTransform}
+                components={components}
               >
                 {event.text}
               </ReactMarkdown>

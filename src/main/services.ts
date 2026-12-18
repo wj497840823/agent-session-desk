@@ -32,7 +32,7 @@ import { parseSessionDetail, parseSessionUsage } from './parser'
 import { buildResumeCommand, buildResumeSpawnArgs } from './resumeCommand'
 import { Scanner, type ScanResult } from './scanner'
 import { searchHistory, searchSessions } from './search'
-import { isPathInside, parseSessionKey, SESSION_ID_RE } from './validation'
+import { ANY_SESSION_ID_RE, isPathInside, parseSessionKey } from './validation'
 import type { FileScope } from './files'
 
 const DETAIL_CACHE_LIMIT = 5
@@ -132,7 +132,7 @@ export class AppServices {
       if (!summary.projectPath) throw new Error('会话缺少项目目录')
       return { sessionId: summary.id, cwd: summary.projectPath }
     }
-    if (!context.sessionId || !SESSION_ID_RE.test(context.sessionId)) throw new Error('非法会话标识')
+    if (!context.sessionId || !ANY_SESSION_ID_RE.test(context.sessionId)) throw new Error('非法会话标识')
     if (active?.sessionId === context.sessionId) return active
     const index = await this.ensureIndex()
     const summary = index.snapshot.sessions.find((item) => item.id === context.sessionId)

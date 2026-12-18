@@ -16,6 +16,8 @@ import type { ScheduledTaskService } from './scheduledTasks'
 import type { ClaudeMdService } from './claudeMd'
 import type { GitService } from './git'
 import type { ApprovalBroker } from './approvalBroker'
+import { listAdapters } from './agents'
+import { describeHermesHome, listHermesSessions } from './hermesSessions'
 import { buildInbox } from './inbox'
 import { captureScreenshot } from './screenshot'
 import type { FileContext } from '@shared/types'
@@ -129,6 +131,19 @@ export function registerIpc(
   ipcMain.handle(IPC.sessionRefreshInterest, (_event, interest: unknown) => {
     if (typeof interest !== 'boolean') throw new Error('非法会话刷新参数')
     onSessionRefreshInterest?.(interest)
+  })
+  ipcMain.handle(IPC.agentsList, () => listAdapters().map((adapter) => adapter.describe()))
+  ipcMain.handle(IPC.hermesSessionsList, async (_event, limit: unknown) => {
+    const max = typeof limit === 'number' && Number.isInteger(limit) && limit > 0
+      ? Math.min(limit, 200)
+      : 50
+    const settings = await services.getSettings()
+    return listHermesSessions(max, settings.hermesHome)
+  })
+  ipcMain.handle(IPC.hermesPathInfo, async (_event, configured: unknown) => {
+    const settings = await services.getSettings()
+    const value = typeof configured === 'string' ? configured : settings.hermesHome
+    return describeHermesHome(value)
   })
   ipcMain.handle(IPC.schedulesRuns, (_event, id: unknown) =>
     requireSchedules().runs(requireString(id, 'taskId')))

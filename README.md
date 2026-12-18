@@ -1,6 +1,6 @@
-# Claude Session Desk
+# Agent Session Desk
 
-Windows / macOS 上的 Claude Code 会话工作台。[GitHub 仓库](https://github.com/wj497840823/claude-session-desk) · [下载 Releases](https://github.com/wj497840823/claude-session-desk/releases)。应用显示名称为 **Claude Session Desk**，中文界面副标题为“会话工作台”。
+Windows / macOS 上的 Claude Code 会话工作台。[GitHub 仓库](https://github.com/wj497840823/claude-session-desk) · [下载 Releases](https://github.com/wj497840823/claude-session-desk/releases)。应用显示名称为 **Agent Session Desk**，中文界面副标题为“会话工作台”。
 
 一个桌面应用，用来浏览、搜索和管理本机 Claude Code 的历史会话，并可以直接在应用内与 Claude 对话，或一键在新终端中 `claude --resume` 回到原会话。
 
@@ -12,18 +12,18 @@ Windows / macOS 上的 Claude Code 会话工作台。[GitHub 仓库](https://git
 
 ## 直接使用
 
-当前版本为 **2.0.0**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
+当前版本为 **2.1.5**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
 
 ```
-便携版：dist/ClaudeSessionDesk-<version>-portable.exe
-安装包：dist/ClaudeSessionDesk-<version>-setup.exe
-macOS：dist/ClaudeSessionDesk-<version>-mac-x64.dmg
-       dist/ClaudeSessionDesk-<version>-mac-arm64.dmg
+便携版：dist/AgentSessionDesk-<version>-portable.exe
+安装包：dist/AgentSessionDesk-<version>-setup.exe
+macOS：dist/AgentSessionDesk-<version>-mac-x64.dmg
+       dist/AgentSessionDesk-<version>-mac-arm64.dmg
 ```
 
 安装包按当前用户安装，可选择安装目录，并创建开始菜单和桌面快捷方式。便携版双击即可运行，无需安装。首次运行 Windows 可能提示 SmartScreen（未签名应用），选择「更多信息 → 仍要运行」即可。
 
-macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：在 Finder 中右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Claude Session Desk.app"` 后重新启动。从 Dock/Finder 启动不会读取 `~/.zshrc` 的 PATH，找不到 Claude CLI 时建议设置 `CLAUDE_CLI_PATH` 环境变量。
+macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：在 Finder 中右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Agent Session Desk.app"` 后重新启动。从 Dock/Finder 启动不会读取 `~/.zshrc` 的 PATH，找不到 Claude CLI 时建议设置 `CLAUDE_CLI_PATH` 环境变量。
 
 ## 2.0.0：跨平台支持与主要功能
 

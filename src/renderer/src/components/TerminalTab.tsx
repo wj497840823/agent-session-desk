@@ -20,7 +20,9 @@ import {
 } from 'lucide-react'
 import { Terminal, type ITheme } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
+import { WebglAddon } from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
+import { agentNoun } from '@shared/types'
 import type { Attachment, ClipboardPaste, SessionUsage, TerminalDataEvent, TerminalExitEvent, TerminalPermissionMode } from '@shared/types'
 import {
   deleteSession,
@@ -62,7 +64,7 @@ function applyTerminalOpacity(theme: ITheme, opacity: number): ITheme {
 }
 
 const MODE_LABELS: Record<TerminalPermissionMode, string> = {
-  follow: '跟随 Claude 设置',
+  follow: '跟随引擎设置',
   manual: 'manual',
   auto: 'auto',
   acceptEdits: 'acceptEdits',
@@ -248,7 +250,9 @@ function TerminalTab({
       fontFamily: 'Consolas, "Cascadia Mono", monospace',
       lineHeight: 1.2,
       scrollback: 10000,
-      allowTransparency: true,
+      // 仅在终端设置不透明度 < 100% 时开启透明合成；否则关闭可减少
+      // WebGL 每帧的 alpha blending 开销。
+      allowTransparency: terminalOpacityRef.current < 100,
       linkHandler: { allowNonHttpProtocols: true, activate: activateFile, hover: (_event, text) => hoverFile(text), leave: () => hoverFile(null) },
       theme: applyTerminalOpacity(initialDark ? DARK_THEME : LIGHT_THEME, terminalOpacityRef.current)
     })
@@ -257,6 +261,25 @@ function TerminalTab({
     term.loadAddon(fit)
     container.dataset.awaitingOutput = ''
     term.open(container)
+    // WebGL 渲染器显著改善滚动与大量输出的帧率；创建失败或上下文丢失时
+    // 自动退回 xterm 自带的 DOM 渲染器。可用 ?terminalRenderer=dom
+    // （或环境变量 CSM_TERMINAL_RENDERER=dom）强制使用 DOM 渲染器。
+    const forceDomRenderer =
+      new URLSearchParams(window.location.search).get('terminalRenderer') === 'dom'
+    let webglAddon: WebglAddon | null = null
+    if (!forceDomRenderer) {
+      try {
+        const addon = new WebglAddon()
+        addon.onContextLoss(() => {
+          addon.dispose()
+          if (webglAddon === addon) webglAddon = null
+        })
+        term.loadAddon(addon)
+        webglAddon = addon
+      } catch {
+        webglAddon = null
+      }
+    }
     const firstFrame = term.onRender(({ start, end }) => {
       const buffer = term.buffer.active
       for (let row = start; row <= end; row += 1) {
@@ -295,7 +318,7 @@ function TerminalTab({
     ): Promise<void> => {
       const ptyId = ptyIdRef.current
       if (!ptyId || disposed) {
-        showToast({ kind: 'error', message: '请等待 Claude 对话启动后再添加附件' })
+        showToast({ kind: 'error', message: '请等待对话启动后再添加附件' })
         return
       }
       if (pendingAttachments || sendingDraft) return
@@ -394,9 +417,22 @@ function TerminalTab({
       if (activeRef.current) term.focus()
     }
     window.addEventListener('csm:attachments-added', onAttachmentsAdded)
+    // xterm 只在 scrollable 元素收到 mouseover 时才会展开自动隐藏的滚动条；
+    // 终端挂载或切换标签时指针已经停在终端内，不会触发原生 mouseover，
+    // 滚动条便一直不可见（pointer-events: none），点击会穿透成文本选择。
+    const revealScrollbar = (): void => {
+      const scrollable = container.querySelector<HTMLElement>('.xterm-scrollable-element')
+      const scrollbar = scrollable?.querySelector<HTMLElement>(':scope > .xterm-scrollbar.xterm-vertical')
+      if (!scrollable || !scrollbar) return
+      if (scrollbar.classList.contains('xterm-visible')) return
+      if (term.buffer.active.length <= term.rows) return
+      scrollable.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    }
+    container.addEventListener('mousemove', revealScrollbar, { passive: true })
     const darkQuery = window.matchMedia('(prefers-color-scheme: dark)')
     const onThemeChange = (): void => {
       const forced = themeSettingRef.current
+      term.options.allowTransparency = terminalOpacityRef.current < 100
       term.options.theme = applyTerminalOpacity(
         forced === 'dark' || (forced === 'system' && darkQuery.matches)
           ? DARK_THEME
@@ -413,9 +449,30 @@ function TerminalTab({
     textarea?.addEventListener('focus', onFocus, true)
     textarea?.addEventListener('blur', onBlur, true)
 
+    const isMac = /Mac/i.test(navigator.userAgent)
     term.attachCustomKeyEventHandler((event) => {
-      if (event.type !== 'keydown') return true
       const key = event.key.toLowerCase()
+      if (event.type === 'keypress') {
+        // Shift+Enter 已在 keydown 中转为 ESC+CR，阻止 keypress 再发送一次 CR。
+        if (event.key === 'Enter' && event.shiftKey) return false
+        return true
+      }
+      if (event.type !== 'keydown') return true
+      // Shift+Enter 发送 ESC+CR（Claude Code 的多行换行序列），纯 Enter 仍为提交。
+      if (
+        event.key === 'Enter' &&
+        event.shiftKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.isComposing &&
+        event.keyCode !== 229
+      ) {
+        event.preventDefault()
+        event.stopPropagation()
+        term.input('\x1b\r')
+        return false
+      }
       if (((event.ctrlKey || event.metaKey) && key === 'v') || (event.shiftKey && key === 'insert')) {
         event.preventDefault()
         void attachmentInputRef.current.paste()
@@ -427,6 +484,23 @@ function TerminalTab({
           void navigator.clipboard
             .writeText(term.getSelection())
             .catch(() => undefined)
+          return false
+        }
+      }
+      // macOS 第三方中文输入法会把标点/数字的 ASCII 字符放在 keydown.key 上，
+      // 真正的中文全角标点只出现在随后的 keypress.charCode 中。这里放行 keydown，
+      // 让 xterm 在 keypress 阶段读取 charCode 发送，避免中文标点变成英文半角标点。
+      if (
+        isMac &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.isComposing &&
+        event.keyCode !== 229 &&
+        event.key.length === 1
+      ) {
+        const code = event.key.charCodeAt(0)
+        if ((code >= 33 && code <= 64) || (code >= 91 && code <= 96) || (code >= 123 && code <= 126)) {
           return false
         }
       }
@@ -532,6 +606,7 @@ function TerminalTab({
         const rows = Math.max(5, Math.min(500, term.rows || 30))
         const result = await window.api.startTerminal({
           cwd: session.cwd,
+          engine: session.engine ?? 'claude',
           ...(forkPending
             ? { newSessionId: session.sessionId, forkFromSessionId: session.forkFromSessionId }
             : session.kind === 'resume' || indexedSession
@@ -656,11 +731,14 @@ function TerminalTab({
       fileLinks.dispose()
       nativeFileLinks.dispose()
       container.removeEventListener('paste', onPaste, true)
+      container.removeEventListener('mousemove', revealScrollbar)
       window.removeEventListener('csm:attachments-added', onAttachmentsAdded)
       hoveredFileRef.current = null
       darkQuery.removeEventListener('change', onThemeChange)
       textarea?.removeEventListener('focus', onFocus, true)
       textarea?.removeEventListener('blur', onBlur, true)
+      webglAddon?.dispose()
+      webglAddon = null
       term.dispose()
       termRef.current = null
       setFocused(false)
@@ -671,6 +749,7 @@ function TerminalTab({
     const term = termRef.current
     if (!term) return
     term.options.fontSize = fontSize
+    term.options.allowTransparency = terminalOpacity < 100
     term.options.theme = applyTerminalOpacity(
       themeSetting === 'dark' ||
       (themeSetting === 'system' &&
@@ -696,12 +775,22 @@ function TerminalTab({
       }).catch(() => undefined)
     }
     load()
-    const timer = window.setInterval(load, 5000)
+    // 2.5s 轮询保证 token/上下文持续更新。
+    const timer = window.setInterval(load, 2500)
     return () => {
       cancelled = true
       window.clearInterval(timer)
     }
   }, [sessionKey, active])
+
+  // 活动状态每次跳变（working→idle 表示一轮回复刚结束，模型可能已切换）
+  // 立即重拉一次 usage，让标题里的模型名尽快反映本轮实际使用的模型。
+  useEffect(() => {
+    if (!sessionKey || !active) return
+    void window.api.getSessionUsage(sessionKey).then((value) => {
+      setUsage((previous) => sameUsage(previous, value) ? previous : value)
+    }).catch(() => undefined)
+  }, [sessionKey, active, activity])
 
   useEffect(() => {
     if (!active) {
@@ -798,12 +887,12 @@ function TerminalTab({
       <header className="terminal-header">
         <div className="terminal-title">
           <MessageSquare size={15} />
-          <span>Claude 对话</span>
+          <span>{agentNoun(session.engine)} 对话</span>
           <span className="terminal-cwd" title={session.cwd}>
             {session.projectName} · {session.cwd}
           </span>
         </div>
-        <span className="terminal-mode">权限：{MODE_LABELS[session.mode]}</span>
+        <span className="terminal-mode">权限：{session.mode === 'follow' ? `跟随 ${agentNoun(session.engine)} 设置` : MODE_LABELS[session.mode]}</span>
         <span className="terminal-usage" title={usageTitle || undefined}>
           {usage?.model && <>
             <span className="terminal-model">{usage.model}</span>
@@ -1058,7 +1147,7 @@ function TerminalTab({
           danger
           message={
             <p>
-              当前 Claude 对话仍在运行。继续会结束这个终端会话，但 Claude 已写入磁盘的会话记录不会丢失。
+              当前 {agentNoun(session.engine)} 对话仍在运行。继续会结束这个终端会话，但已写入磁盘的会话记录不会丢失。
             </p>
           }
           onCancel={() => setPending(null)}

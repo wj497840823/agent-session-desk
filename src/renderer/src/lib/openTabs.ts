@@ -1,4 +1,4 @@
-import type { TerminalPermissionMode } from '@shared/types'
+import type { AgentEngine, TerminalPermissionMode } from '@shared/types'
 
 export type OpenTabKind = 'resume' | 'new' | 'new-project' | 'fork'
 
@@ -11,11 +11,14 @@ export interface OpenTab {
   forkFromSessionId?: string
   kind: OpenTabKind
   mode: TerminalPermissionMode
+  /** 会话引擎；旧数据缺省视为 claude。 */
+  engine?: AgentEngine
 }
 
 const STORAGE_KEY = 'csm.openTabs'
 const MAX_TABS = 50
 const KINDS = new Set<OpenTabKind>(['resume', 'new', 'new-project', 'fork'])
+const ENGINES = new Set<AgentEngine>(['claude', 'hermes'])
 const MODES = new Set<TerminalPermissionMode>([
   'follow',
   'manual',
@@ -64,6 +67,9 @@ export function parseOpenTabs(raw: string | null | undefined): OpenTab[] {
     const sessionId = optionalString(item.sessionId, 200)
     const sessionTitle = optionalString(item.sessionTitle, 500)
     const forkFromSessionId = optionalString(item.forkFromSessionId, 200)
+    const engine = typeof item.engine === 'string' && ENGINES.has(item.engine as AgentEngine)
+      ? item.engine as AgentEngine
+      : undefined
     if (!key || !cwd || projectName === null || !kind || !mode || sessionId === null || sessionTitle === null || forkFromSessionId === null) continue
     if (seen.has(key)) continue
     seen.add(key)
@@ -75,7 +81,8 @@ export function parseOpenTabs(raw: string | null | undefined): OpenTab[] {
       ...(sessionTitle !== undefined ? { sessionTitle } : {}),
       ...(forkFromSessionId ? { forkFromSessionId } : {}),
       kind,
-      mode
+      mode,
+      ...(engine ? { engine } : {})
     })
     if (result.length >= MAX_TABS) break
   }

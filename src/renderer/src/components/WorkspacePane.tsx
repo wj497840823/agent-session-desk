@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { FileText, MoreHorizontal, Plus, X } from 'lucide-react'
 import type { TerminalActivity } from '@shared/types'
 import { useStore, type TerminalSession, type TerminalStatus } from '../store'
@@ -46,7 +46,14 @@ function projectNameOf(path: string): string {
 }
 
 export default function WorkspacePane(): React.JSX.Element {
-  const terminals = useStore((state) => state.terminals)
+  const allTerminals = useStore((state) => state.terminals)
+  const activeAgent = useStore((state) => state.activeAgent)
+  // 顶层 Agent 切换：标签栏与新建入口只显示/属于当前引擎。
+  // 所有终端组件保持挂载（PTY 不中断），仅按引擎过滤展示。
+  const terminals = useMemo(
+    () => allTerminals.filter((tab) => (tab.engine ?? 'claude') === activeAgent),
+    [allTerminals, activeAgent]
+  )
   const activeTab = useStore((state) => state.activeTab)
   const recordTabVisible = useStore((state) => state.recordTabVisible)
   const selectedKey = useStore((state) => state.selectedKey)
@@ -72,7 +79,10 @@ export default function WorkspacePane(): React.JSX.Element {
   const tabsRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    setSelectedTabs((keys) => keys.filter((key) => terminals.some((tab) => tab.key === key)))
+    setSelectedTabs((keys) => {
+      const next = keys.filter((key) => terminals.some((tab) => tab.key === key))
+      return next.length === keys.length ? keys : next
+    })
   }, [terminals])
   useEffect(() => {
     tabsRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -135,7 +145,8 @@ export default function WorkspacePane(): React.JSX.Element {
       openTerminalDialog({
         kind: 'new',
         cwd: context.cwd,
-        projectName: context.projectName
+        projectName: context.projectName,
+        ...(activeAgent !== 'claude' ? { engine: activeAgent } : {})
       })
       return
     }
@@ -154,7 +165,8 @@ export default function WorkspacePane(): React.JSX.Element {
       openTerminalDialog({
         kind: 'new-project',
         cwd: result.path,
-        projectName: projectNameOf(result.path)
+        projectName: projectNameOf(result.path),
+        ...(activeAgent !== 'claude' ? { engine: activeAgent } : {})
       })
     }
   }
@@ -163,7 +175,7 @@ export default function WorkspacePane(): React.JSX.Element {
     <section className="workspace-pane">
       <div className="workspace-tabbar">
       <div className="terminal-tabs workspace-tabs" role="tablist" ref={tabsRef}>
-        {selectedSummary && recordTabVisible && (
+        {activeAgent === 'claude' && selectedSummary && recordTabVisible && (
           <div
             role="tab"
             tabIndex={0}
@@ -268,6 +280,9 @@ export default function WorkspacePane(): React.JSX.Element {
               />
             )}
             <span className="terminal-tab-label">{label}</span>
+            {tab.engine === 'hermes' && (
+              <span className="terminal-tab-engine" title="Hermes Agent 会话">H</span>
+            )}
             <span className="terminal-tab-project" title={tab.projectName}>{tab.projectName}</span>
             <span
               className={`terminal-tab-letter ${state.kind}`}
@@ -341,13 +356,13 @@ export default function WorkspacePane(): React.JSX.Element {
             </div>
           )}
 
-          {terminals.length > 0 && (
+          {allTerminals.length > 0 && (
             <div
               className="workspace-terminal-views"
               style={{ display: effectiveTab === 'record' ? 'none' : 'flex' }}
             >
               <Suspense fallback={<div className="detail-empty" role="status">正在加载对话终端…</div>}>
-              {terminals.map((tab) => (
+              {allTerminals.map((tab) => (
                 <TerminalTab
                   key={tab.key}
                   session={tab}

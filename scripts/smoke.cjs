@@ -56,6 +56,9 @@ app.on('web-contents-created', (_event, contents) => {
       settings: {
         minimizeToTray: false,
         sessionClickAction: 'record',
+        // 「活动会话」默认关闭（loadActiveSessions=false）；smoke 要检查活动列表，
+        // 这里显式打开，保持对活动会话交互的覆盖。
+        loadActiveSessions: true,
         // The scheduled-task check runs a real task; keep the smoke run from
         // raising OS-level toasts on the developer's desktop.
         desktopNotifications: false
@@ -65,8 +68,8 @@ app.on('web-contents-created', (_event, contents) => {
     process.env.CLAUDE_SESSION_MANAGER_USER_DATA = configDir
     require('../out/main/index.js')
     await app.whenReady()
-    assert.equal(app.getName(), 'Claude Session Desk')
-    checks.push('The application name is Claude Session Desk')
+    assert.equal(app.getName(), 'Agent Session Desk')
+    checks.push('The application name is Agent Session Desk')
     await until(() => BrowserWindow.getAllWindows().length === 1, 'window creation')
     const win = BrowserWindow.getAllWindows()[0]
     if (process.platform === 'win32') {
@@ -163,11 +166,18 @@ app.on('web-contents-created', (_event, contents) => {
 
     await js(`document.querySelector('button[title="设置"]').click()`)
     await until(() => js(`Boolean(document.querySelector('.settings-dialog'))`), 'settings reopen')
-    await js(`document.querySelector('.settings-dialog input').click()`)
+    const clickedBox = await js(`(() => {
+      const boxes = [...document.querySelectorAll('.settings-dialog input[type=checkbox]')]
+      const index = boxes.findIndex((el) => !el.checked)
+      if (index < 0) return -1
+      boxes[index].click()
+      return index
+    })()`)
+    assert(clickedBox >= 0, 'Expected an unchecked settings checkbox')
     await js(`window.api.refresh()`)
     win.webContents.send('data:changed')
     await delay(100)
-    assert(await js(`document.querySelector('.settings-dialog input').checked`))
+    assert(await js(`[...document.querySelectorAll('.settings-dialog input[type=checkbox]')][${clickedBox}].checked`))
     await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`)
     checks.push('Background snapshots do not overwrite unsaved settings')
 

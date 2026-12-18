@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import type { ClaudeViewApi, TerminalActivityEvent } from '@shared/types'
+import type { ClaudeViewApi, SystemStats, TerminalActivityEvent } from '@shared/types'
 import { IPC } from '@shared/ipc'
 
 const api: ClaudeViewApi = {
@@ -84,6 +84,11 @@ const api: ClaudeViewApi = {
   ignoreScheduledAsk: (id) => ipcRenderer.invoke(IPC.schedulesIgnoreAsk, id),
   getUsageSummary: () => ipcRenderer.invoke(IPC.usageSummary),
   getLocalApiInfo: () => ipcRenderer.invoke(IPC.localApiInfo),
+  listAgents: () => ipcRenderer.invoke(IPC.agentsList),
+  listHermesSessions: (limit?: number) =>
+    ipcRenderer.invoke(IPC.hermesSessionsList, limit ?? 50),
+  getHermesPathInfo: (configured?: string) =>
+    ipcRenderer.invoke(IPC.hermesPathInfo, configured),
   listScheduledTaskRuns: (id) => ipcRenderer.invoke(IPC.schedulesRuns, id),
   readScheduledTaskLog: (id, runId) => ipcRenderer.invoke(IPC.schedulesLog, id, runId),
   activeScheduledTaskRun: (id) => ipcRenderer.invoke(IPC.schedulesActiveRun, id),
@@ -161,6 +166,15 @@ const api: ClaudeViewApi = {
     ipcRenderer.on(IPC.terminalActivity, listener)
     return () => {
       ipcRenderer.removeListener(IPC.terminalActivity, listener)
+    }
+  },
+  onSystemStats: (callback) => {
+    const listener = (_event: unknown, payload: SystemStats): void => {
+      callback(payload)
+    }
+    ipcRenderer.on(IPC.systemStats, listener)
+    return () => {
+      ipcRenderer.removeListener(IPC.systemStats, listener)
     }
   },
   onFocusSession: (callback) => {

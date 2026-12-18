@@ -1,5 +1,6 @@
 import {
   Archive,
+  Bot,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -24,8 +25,10 @@ import {
   openProjectTerminal
 } from '../lib/actions'
 import { formatRelativeTime, isProjectExpanded } from '../lib/sessionView'
+import { formatBytes } from '@shared/usage'
 import { useStore } from '../store'
 import ConfirmDialog from './ConfirmDialog'
+import SystemSparkline from './SystemSparkline'
 import SessionList from './SessionList'
 
 interface ContextMenuState {
@@ -42,6 +45,8 @@ type PendingDelete =
 export default function ProjectRail(): React.JSX.Element {
   const snapshot = useStore((state) => state.snapshot)
   const view = useStore((state) => state.view)
+  const activeAgent = useStore((state) => state.activeAgent)
+  const hermesSessions = useStore((state) => state.hermesSessions)
   const focusedProjectKey = useStore((state) => state.focusedProjectKey)
   const selectedKey = useStore((state) => state.selectedKey)
   const expandedProjectKeys = useStore((state) => state.expandedProjectKeys)
@@ -64,6 +69,8 @@ export default function ProjectRail(): React.JSX.Element {
   const setActiveTerminal = useStore((state) => state.setActiveTerminal)
   const reorderTerminals = useStore((state) => state.reorderTerminals)
   const [historyOpen, setHistoryOpen] = useState(false)
+  // Hermes 最近会话默认收起，避免侧栏被一长串会话占满。
+  const [hermesSessionsOpen, setHermesSessionsOpen] = useState(false)
   const [railDragKey, setRailDragKey] = useState<string | null>(null)
   const [railDragOverKey, setRailDragOverKey] = useState<string | null>(null)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
@@ -88,12 +95,15 @@ export default function ProjectRail(): React.JSX.Element {
     snapshot?.sessions.filter((session) => session.favorite).length ?? 0
   const historyCount = snapshot?.historyOnlyCount ?? 0
   const archivedCount = snapshot?.sessions.filter((session) => archived.includes(session.id)).length ?? 0
+  // 运行中列表跟随顶层 Agent 切换，只显示当前引擎的标签。
   const runningTabs = terminals.filter((tab) => {
+    if ((tab.engine ?? 'claude') !== activeAgent) return false
     const status = terminalStatus[tab.key]
     return status === 'running' || status === 'starting'
   })
   const attentionCount = Object.keys(attention).length
   const historyEnabled = snapshot?.settings.loadHistory ?? false
+  const activeSessionsEnabled = snapshot?.settings.loadActiveSessions ?? false
   const activityLabel = (tab: (typeof terminals)[number]): string => {
     if (terminalStatus[tab.key] === 'starting') return '启动中'
     const activity = tab.sessionId ? terminalActivity[tab.sessionId] : undefined
@@ -245,14 +255,16 @@ export default function ProjectRail(): React.JSX.Element {
 
   return (
     <>
-      <aside className="rail" aria-label="项目与会话" onScroll={() => closeContextMenu()}>
-        {snapshot && !snapshot.dataRootExists && (
+      <aside className="rail" aria-label="项目与会话">
+        {activeAgent === 'claude' && snapshot && !snapshot.dataRootExists && (
           <div className="notice" title={snapshot.dataRoot}>尚未找到会话目录。你可以选择项目文件夹新建对话。</div>
         )}
-        {snapshot && snapshot.skippedFiles > 0 && (
+        {activeAgent === 'claude' && snapshot && snapshot.skippedFiles > 0 && (
           <div className="notice">有 {snapshot.skippedFiles} 个会话文件无法读取，已跳过。</div>
         )}
-        <nav className="rail-nav">
+        <nav className="rail-nav rail-fixed">
+          {activeAgent === 'claude' && activeSessionsEnabled && (
+          <>
           <button
             className={`rail-item ${view.type === 'all' ? 'active' : ''}`}
             aria-expanded={view.type === 'all' && !sessionListCollapsed}
@@ -266,6 +278,10 @@ export default function ProjectRail(): React.JSX.Element {
           {!sessionListCollapsed && view.type === 'all' && (
             <SessionList embedded />
           )}
+          </>
+          )}
+          {activeAgent === 'claude' && (
+          <>
           <button
             className={`rail-item ${view.type === 'favorites' ? 'active' : ''}`}
             aria-expanded={view.type === 'favorites' && !sessionListCollapsed}
@@ -303,6 +319,8 @@ export default function ProjectRail(): React.JSX.Element {
             <Clock size={15} />
             <span>定时任务</span>
           </button>
+          </>
+          )}
           {runningTabs.length > 0 && (
             <div className="rail-running">
               <div className="rail-heading-row">
@@ -353,7 +371,7 @@ export default function ProjectRail(): React.JSX.Element {
                   onClick={() => setActiveTerminal(tab.key)}
                 >
                   <span className={`terminal-tab-dot ${terminalStatus[tab.key] ?? 'stopped'} ${tab.sessionId ? terminalActivity[tab.sessionId] ?? '' : ''}`} />
-                  <span className="rail-project-name">{tab.sessionTitle ?? tab.projectName}</span>
+                  <span className="rail-project-name">{tab.engine === 'hermes' ? `H · ${tab.sessionTitle ?? tab.projectName}` : tab.sessionTitle ?? tab.projectName}</span>
                   <span className={`rail-running-status ${tab.sessionId ? terminalActivity[tab.sessionId] ?? '' : ''}`}>{activityLabel(tab)}</span>
                 </button>
               ))}
@@ -361,6 +379,53 @@ export default function ProjectRail(): React.JSX.Element {
           )}
         </nav>
 
+        <div className="rail-scroll" onScroll={() => closeContextMenu()}>
+        {activeAgent === 'hermes' && (
+          <>
+            <button
+              className="rail-section-toggle"
+              onClick={() => setHermesSessionsOpen((open) => !open)}
+              title="展开或收起 Hermes 最近会话"
+            >
+              {hermesSessionsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+              <Bot size={14} />
+              <span>最近会话</span>
+              <span className="rail-count">{hermesSessions.length}</span>
+            </button>
+            {hermesSessionsOpen && (
+              <>
+                {hermesSessions.length === 0 && (
+                  <div className="rail-empty">
+                    还没有 Hermes 会话。点上方“新建”或在终端标签页 + 新建一个。
+                  </div>
+                )}
+                {hermesSessions.slice(0, 40).map((item) => (
+                  <button
+                    key={item.id}
+                    className="rail-item hermes-session-row"
+                    title={`${item.id}\n${item.cwd}`}
+                    onClick={() =>
+                      openTerminalDialog({
+                        kind: 'resume',
+                        engine: 'hermes',
+                        cwd: item.cwd,
+                        projectName: item.cwd.split(/[\\/]/).filter(Boolean).pop() ?? item.cwd,
+                        sessionId: item.id,
+                        sessionTitle: (item.title ?? item.preview ?? item.id).slice(0, 60)
+                      })
+                    }
+                  >
+                    <MessageSquarePlus size={14} />
+                    <span className="rail-project-name">{(item.title ?? item.preview ?? item.id).slice(0, 40)}</span>
+                    <span className="rail-running-status">{formatRelativeTime(Math.round(item.startedAt))}</span>
+                  </button>
+                ))}
+              </>
+            )}
+          </>
+        )}
+        {activeAgent === 'claude' && (
+        <>
         <div className="rail-heading-row">
           <div className="rail-heading">项目</div>
           <button
@@ -388,7 +453,7 @@ export default function ProjectRail(): React.JSX.Element {
                 project.historyCount > 0
                   ? ` · 历史记录 ${project.historyCount}`
                   : ''
-              }`}
+              }\n会话文件占用 ${formatBytes(project.sizeBytes ?? 0)}`}
               onContextMenu={(event) => openContextMenu(event, project)}
             >
               <button
@@ -407,6 +472,9 @@ export default function ProjectRail(): React.JSX.Element {
                     +{project.historyCount}
                   </span>
                 )}
+                <span className="rail-project-size" title={`会话文件占用 ${formatBytes(project.sizeBytes ?? 0)}`}>
+                  {formatBytes(project.sizeBytes ?? 0)}
+                </span>
                 <span className="rail-count">{visibleCountFor(project.key)}</span>
               </button>
               {project.path && (
@@ -421,7 +489,7 @@ export default function ProjectRail(): React.JSX.Element {
                     })
                   }
                 >
-                  <MessageSquarePlus size={13} />
+                  <Plus size={15} />
                 </button>
               )}
             </div>
@@ -510,6 +578,10 @@ export default function ProjectRail(): React.JSX.Element {
         {historyEnabled && historyOpen && !sessionListCollapsed && (view.type === 'history' || view.type === 'history-project') && (
           <SessionList embedded />
         )}
+        </>
+        )}
+        </div>
+        <SystemSparkline />
       </aside>
 
       {contextMenu &&

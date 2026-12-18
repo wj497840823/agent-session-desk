@@ -5,6 +5,7 @@ import {
   type AppTheme,
   type ClaudeMdFileInfo,
   type ClaudeMdTemplate,
+  type HermesPathInfo,
   type LocalApiInfo,
   type SessionClickAction,
   type TerminalPermissionMode
@@ -26,7 +27,7 @@ const PERMISSION_OPTIONS: Array<{
   value: TerminalPermissionMode
   label: string
 }> = [
-  { value: 'follow', label: '跟随 Claude 设置' },
+  { value: 'follow', label: '跟随引擎设置（Claude/Hermes 各自默认）' },
   { value: 'manual', label: 'manual — 逐次询问' },
   { value: 'auto', label: 'auto — 自动判断' },
   { value: 'acceptEdits', label: 'acceptEdits — 自动接受编辑' },
@@ -109,13 +110,34 @@ export default function SettingsDialog(): React.JSX.Element | null {
   const claudeMdEditorWasOpen = useRef(false)
   const claudeMdLoadId = useRef(0)
   const claudeMdTemplateLoadId = useRef(0)
+  const [hermesPathInfo, setHermesPathInfo] = useState<HermesPathInfo | null>(null)
 
   useEffect(() => {
     if (!open) return
     const settings = useStore.getState().snapshot?.settings ?? DEFAULT_APP_SETTINGS
     setDraft(settings)
     setClaudeEnvText(formatClaudeEnvText(settings.claudeEnv))
+    setHermesPathInfo(null)
   }, [open])
+
+  // Hermes 数据目录输入时（含选择目录）延迟校验 state.db 是否真的存在
+  useEffect(() => {
+    if (!open) return undefined
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void window.api.getHermesPathInfo(draft.hermesHome)
+        .then((info) => {
+          if (!cancelled) setHermesPathInfo(info)
+        })
+        .catch(() => {
+          if (!cancelled) setHermesPathInfo(null)
+        })
+    }, 250)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [open, draft.hermesHome])
 
   useEffect(() => {
     if (!open) return undefined
@@ -354,6 +376,20 @@ export default function SettingsDialog(): React.JSX.Element | null {
         <label className="settings-check">
           <input
             type="checkbox"
+            checked={draft.loadActiveSessions}
+            onChange={(event) => update('loadActiveSessions', event.target.checked)}
+          />
+          <span>
+            <strong>显示活动会话列表</strong>
+            <small>
+              默认关闭。开启后左侧栏显示全部活动会话的扁平列表；项目树、收藏、定时任务不受此开关影响。
+            </small>
+          </span>
+        </label>
+
+        <label className="settings-check">
+          <input
+            type="checkbox"
             checked={draft.loadHistory}
             onChange={(event) => update('loadHistory', event.target.checked)}
           />
@@ -376,7 +412,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
           <span>
             <strong>关闭窗口时隐藏到托盘</strong>
             <small>
-              开启后，点窗口的 × 会隐藏到系统托盘，Claude 对话继续运行。最小化仍保留任务栏图标；需要从托盘菜单退出。
+              开启后，点窗口的 × 会隐藏到系统托盘，对话继续运行。最小化仍保留任务栏图标；需要从托盘菜单退出。
             </small>
           </span>
         </label>
@@ -529,7 +565,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
             )}
           </div>
           <small className="dialog-hint">
-            支持 PNG/JPG/WebP/GIF/AVIF，8MB 以内。保存设置后立即生效。
+            支持 PNG/JPG/WebP/GIF/AVIF，20MB 以内。保存设置后立即生效。
           </small>
           {draft.backgroundImage && (
             <div className="settings-sliders">
@@ -645,6 +681,43 @@ export default function SettingsDialog(): React.JSX.Element | null {
         <p className="dialog-hint">
           每行一个 KEY=VALUE，仅对新启动的终端和定时任务生效；值以明文保存在本机配置中，请勿填写敏感令牌。
         </p>
+
+        <div className="settings-field">
+          <span>Hermes 数据目录</span>
+          <div className="settings-path-row">
+            <input
+              className="settings-path-input"
+              value={draft.hermesHome}
+              maxLength={1000}
+              placeholder="默认 ~/.hermes（可填目录或 state.db 完整路径）"
+              spellCheck={false}
+              onChange={(event) => update('hermesHome', event.target.value)}
+            />
+            <button
+              type="button"
+              className="btn"
+              disabled={saving}
+              onClick={() => {
+                void window.api.pickFolder().then((result) => {
+                  if (result.ok && result.path) update('hermesHome', result.path)
+                })
+              }}
+            >
+              选择目录…
+            </button>
+          </div>
+          <small className="dialog-hint" role="status" aria-live="polite">
+            {hermesPathInfo
+              ? hermesPathInfo.exists
+                ? `已找到 ${hermesPathInfo.dbPath}`
+                : `未找到 ${hermesPathInfo.dbPath}，请检查路径`
+              : '正在检查 Hermes 数据目录…'}
+          </small>
+          <small className="dialog-hint">
+            每个用户的 Hermes 数据目录可能不同（如 ~/.hermes/profiles/&lt;名称&gt;）。留空使用默认
+            ~/.hermes；填写后既用于读取历史会话，也作为启动 Hermes 时的 HERMES_HOME。
+          </small>
+        </div>
 
         <div className="settings-field">
           <span>Claude 数据目录</span>

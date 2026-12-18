@@ -1,7 +1,10 @@
 import { create } from 'zustand'
 import type {
+  AgentDescriptor,
+  AgentEngine,
   ClaudeMdScope,
   GitStatus,
+  HermesSessionSummary,
   HistoryDetail,
   InboxItem,
   SearchResponse,
@@ -94,6 +97,8 @@ export interface TerminalDialogRequest {
   projectName: string
   sessionId?: string
   sessionTitle?: string
+  /** 恢复 Hermes 会话时由外部注入；缺省 claude。 */
+  engine?: AgentEngine
 }
 
 export interface ClaudeMdEditorRequest {
@@ -113,6 +118,8 @@ export interface TerminalSession {
   mode: TerminalPermissionMode
   effort?: TerminalEffort
   dormant?: boolean
+  /** 会话引擎；缺省 claude（兼容旧标签数据）。 */
+  engine?: AgentEngine
 }
 
 export type TerminalStatus = 'starting' | 'running' | 'stopped'
@@ -160,6 +167,13 @@ interface AppState {
   templateManagerScope: ClaudeMdScope
   gitStatuses: Record<string, GitStatus>
   gitPanelProject: string | null
+  agents: AgentDescriptor[]
+  /** 顶层 Agent 切换：当前视图属于哪个引擎。 */
+  activeAgent: AgentEngine
+  hermesSessions: HermesSessionSummary[]
+  setAgents: (agents: AgentDescriptor[]) => void
+  setActiveAgent: (agent: AgentEngine) => void
+  setHermesSessions: (sessions: HermesSessionSummary[]) => void
   setSnapshot: (snapshot: Snapshot) => void
   setLoading: (loading: boolean) => void
   setRefreshing: (refreshing: boolean) => void
@@ -260,7 +274,8 @@ function viewNavigation(state: AppState, view: View): Partial<AppState> {
 
 const restoredTabs: TerminalSession[] = loadOpenTabs().map((tab) => ({
   ...tab,
-  sessionId: tab.sessionId ?? crypto.randomUUID(),
+  // Hermes 会话 ID 由 CLI 自己生成，不能预分配 UUID。
+  sessionId: tab.sessionId ?? (tab.engine === 'hermes' ? undefined : crypto.randomUUID()),
   dormant: true
 }))
 
@@ -307,6 +322,32 @@ export const useStore = create<AppState>()((set) => ({
   templateManagerScope: 'global',
   gitStatuses: {},
   gitPanelProject: null,
+  agents: [],
+  activeAgent: 'claude',
+  hermesSessions: [],
+  setAgents: (agents) => set({ agents }),
+  setHermesSessions: (hermesSessions) => set({ hermesSessions }),
+  setActiveAgent: (activeAgent) =>
+    set((state) => {
+      if (state.activeAgent === activeAgent) return {}
+      const tabs = state.terminals.filter(
+        (tab) => (tab.engine ?? 'claude') === activeAgent
+      )
+      const keep = tabs.some((tab) => tab.key === state.activeTab)
+      // 会话记录标签属于 Claude 视图，切换引擎时一并收起。
+      const recordTabVisible =
+        activeAgent === 'claude' ? state.recordTabVisible : false
+      return {
+        activeAgent,
+        recordTabVisible,
+        activeTab: keep
+          ? state.activeTab
+          : recordTabVisible && state.selectedKey
+            ? 'record'
+            : tabs.at(-1)?.key ?? '',
+        followActiveTerminal: false
+      }
+    }),
   setSnapshot: (snapshot) =>
     set((state) => {
       const active = state.terminals.find((tab) => tab.key === state.activeTab)
@@ -409,7 +450,13 @@ export const useStore = create<AppState>()((set) => ({
   closeTerminalDialog: () => set({ terminalDialog: null }),
   startTerminal: (terminal) =>
     set((state) => {
-      terminal = { ...terminal, sessionId: terminal.sessionId ?? crypto.randomUUID() }
+      // Hermes 会话 ID 由 CLI 生成，仅 Claude 引擎预分配 UUID。
+      terminal = {
+        ...terminal,
+        sessionId:
+          terminal.sessionId ??
+          (terminal.engine === 'hermes' ? undefined : crypto.randomUUID())
+      }
       const exists = state.terminals.some((item) => item.key === terminal.key)
       const terminalActivity = { ...state.terminalActivity }
       const attention = { ...state.attention }

@@ -1,9 +1,12 @@
 import type {
+  AgentEngine,
   TerminalEffort,
   TerminalPermissionMode,
   TerminalStartOptions
 } from '@shared/types'
+import { isAgentEngine } from '@shared/types'
 import { SESSION_ID_RE } from './validation'
+import { HERMES_SESSION_ID_RE } from './agents/hermes'
 
 export const TERMINAL_MODES: TerminalPermissionMode[] = [
   'follow',
@@ -95,16 +98,27 @@ export function normalizeTerminalOptions(value: unknown): TerminalStartOptions {
   ) {
     throw new Error('非法终端尺寸')
   }
+  const engine: AgentEngine =
+    options.engine === undefined || options.engine === null
+      ? 'claude'
+      : isAgentEngine(options.engine)
+        ? options.engine
+        : (() => { throw new Error('非法引擎类型') })()
   if (!isTerminalPermissionMode(options.mode)) {
     throw new Error('非法权限模式')
   }
   if (options.effort !== undefined && !isTerminalEffort(options.effort)) {
     throw new Error('非法 effort 级别')
   }
+  // Hermes 会话 ID 是时间戳形态，与 Claude 的 UUID 不同，按引擎校验。
+  const validSessionId = (id: unknown): boolean =>
+    engine === 'hermes'
+      ? typeof id === 'string' && HERMES_SESSION_ID_RE.test(id)
+      : typeof id === 'string' && SESSION_ID_RE.test(id)
   if (
     options.sessionId !== undefined &&
     options.sessionId !== null &&
-    typeof options.sessionId !== 'string'
+    !validSessionId(options.sessionId)
   ) {
     throw new Error('非法会话 ID')
   }
@@ -127,6 +141,7 @@ export function normalizeTerminalOptions(value: unknown): TerminalStartOptions {
 
   return {
     cwd: options.cwd,
+    engine,
     sessionId: (options.sessionId as string | null | undefined) ?? null,
     ...(options.newSessionId !== undefined ? { newSessionId: options.newSessionId as string } : {}),
     ...(options.forkFromSessionId !== undefined ? { forkFromSessionId: options.forkFromSessionId as string } : {}),

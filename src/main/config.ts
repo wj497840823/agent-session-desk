@@ -102,6 +102,10 @@ function normalizeSettings(raw: Partial<AppSettings> | undefined): AppSettings {
       typeof settings.loadHistory === 'boolean'
         ? settings.loadHistory
         : DEFAULT_APP_SETTINGS.loadHistory,
+    loadActiveSessions:
+      typeof settings.loadActiveSessions === 'boolean'
+        ? settings.loadActiveSessions
+        : DEFAULT_APP_SETTINGS.loadActiveSessions,
     minimizeToTray:
       typeof settings.minimizeToTray === 'boolean'
         ? settings.minimizeToTray
@@ -156,7 +160,11 @@ function normalizeSettings(raw: Partial<AppSettings> | undefined): AppSettings {
     backgroundBlur: clampNumber(settings.backgroundBlur, 0, 24, DEFAULT_APP_SETTINGS.backgroundBlur),
     backgroundDim: clampNumber(settings.backgroundDim, 0, 90, DEFAULT_APP_SETTINGS.backgroundDim),
     terminalOpacity: clampNumber(settings.terminalOpacity, 50, 100, DEFAULT_APP_SETTINGS.terminalOpacity),
-    claudeEnv: normalizeClaudeEnv(settings.claudeEnv)
+    claudeEnv: normalizeClaudeEnv(settings.claudeEnv),
+    hermesHome:
+      typeof settings.hermesHome === 'string'
+        ? settings.hermesHome.trim().slice(0, 1000)
+        : DEFAULT_APP_SETTINGS.hermesHome
   }
 }
 

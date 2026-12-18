@@ -8,13 +8,21 @@ import {
   ShieldAlert
 } from 'lucide-react'
 import { useEffect, useRef } from 'react'
+import type { AgentEngine } from '@shared/types'
 import { refreshSnapshot } from '../lib/actions'
 import { useStore } from '../store'
+
+function engineOf(tab: { engine?: AgentEngine }): AgentEngine {
+  return tab.engine ?? 'claude'
+}
 
 export default function TopBar(): React.JSX.Element {
   const query = useStore((state) => state.query)
   const setQuery = useStore((state) => state.setQuery)
   const refreshing = useStore((state) => state.refreshing)
+  const agents = useStore((state) => state.agents)
+  const activeAgent = useStore((state) => state.activeAgent)
+  const setActiveAgent = useStore((state) => state.setActiveAgent)
   const historyOnly = useStore(
     (state) => state.snapshot?.historyOnlyCount ?? 0
   )
@@ -46,6 +54,19 @@ export default function TopBar(): React.JSX.Element {
     (tab) => tab.sessionId && attention[tab.sessionId]
   )
   const inputRef = useRef<HTMLInputElement>(null)
+  const terminalStatus = useStore((state) => state.terminalStatus)
+
+  // 每个 Agent 的标签数与是否有会话在跑（绿点）。
+  const agentStats = (id: AgentEngine): { count: number; live: boolean } => {
+    const tabs = terminals.filter((tab) => engineOf(tab) === id)
+    return {
+      count: tabs.length,
+      live: tabs.some((tab) => {
+        const status = terminalStatus[tab.key]
+        return status === 'running' || status === 'starting'
+      })
+    }
+  }
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -66,9 +87,39 @@ export default function TopBar(): React.JSX.Element {
   return (
     <header className="topbar">
       <div className="brand">
-        <span className="brand-mark">C</span>
-        <span>Claude Session Desk</span>
-        <span className="brand-sub">会话工作台</span>
+        <span className="brand-mark">A</span>
+        <span>Agent Session Desk</span>
+        <span className="brand-sub">智能体会话工作台</span>
+      </div>
+      <div className="agent-switcher" role="tablist" aria-label="切换 Agent">
+        {(agents.length > 0
+          ? agents
+          : ([
+              { id: 'claude', label: 'Claude Code', badge: 'C', available: true },
+              { id: 'hermes', label: 'Hermes Agent', badge: 'H', available: true }
+            ] as const)
+        ).map((agent) => {
+          const stats = agentStats(agent.id)
+          return (
+            <button
+              key={agent.id}
+              role="tab"
+              aria-selected={activeAgent === agent.id}
+              className={`agent-pill ${activeAgent === agent.id ? 'on' : ''} ${agent.id}`}
+              title={
+                agent.available
+                  ? `切换到 ${agent.label}`
+                  : `${agent.label}：${agent.id === 'hermes' ? '未检测到 hermes CLI' : '未检测到 claude CLI'}`
+              }
+              onClick={() => setActiveAgent(agent.id)}
+            >
+              <span className={`agent-pill-ico ${agent.id}`}>{agent.badge}</span>
+              <span className="agent-pill-label">{agent.label}</span>
+              {stats.live && <span className="agent-pill-live" title="有会话正在运行" />}
+              {stats.count > 0 && <span className="agent-pill-cnt">{stats.count}</span>}
+            </button>
+          )
+        })}
       </div>
       <button
         className="icon-button"
