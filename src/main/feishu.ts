@@ -106,7 +106,9 @@ export class FeishuService {
   private answerInFlight = new Set<string>()
   private sending = new Set<string>()
   private updateFailures = new Map<string, number>()
+  private staleRetries = new Map<string, { input: FeishuAskCardInput; failures: number }>()
   private saveQueue: Promise<void> = Promise.resolve()
+  private configQueue: Promise<void> = Promise.resolve()
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private reconcileRunning: Promise<void> | null = null
   private reconcileAgain = false
@@ -154,32 +156,72 @@ export class FeishuService {
     this.emitStatus()
   }
 
+  private withConfigLock<T>(task: () => Promise<T>): Promise<T> {
+    const run = this.configQueue.then(task)
+    this.configQueue = run.then(() => undefined, () => undefined)
+    return run
+  }
+
   async updateConfig(patch: FeishuConfigPatch): Promise<FeishuStatus> {
-    const next: StoredFeishuConfig = { ...this.stored, cards: this.stored.cards }
-    if (typeof patch.appId === 'string') next.appId = patch.appId.trim().slice(0, 100)
-    if (typeof patch.enabled === 'boolean') next.enabled = patch.enabled
-    let nextSecret = this.secret
-    if (typeof patch.appSecret === 'string' && patch.appSecret.length > 0) {
-      next.secret = await this.config.encryptSecret(patch.appSecret)
-      nextSecret = patch.appSecret
-      this.secretError = undefined
-    }
-    this.stored = next
-    this.secret = nextSecret
-    this.lastError = undefined
-    await this.persist()
-    this.touch()
-    await this.applyConnection()
-    void this.reconcile()
+    await this.withConfigLock(async () => {
+      const previous = {
+        appId: this.stored.appId,
+        enabled: this.stored.enabled,
+        secret: this.stored.secret,
+        plainSecret: this.secret,
+        secretError: this.secretError,
+        lastError: this.lastError
+      }
+      let nextSecret: string | null = null
+      if (typeof patch.appSecret === 'string' && patch.appSecret.trim().length > 0) {
+        nextSecret = patch.appSecret
+      }
+      const encryptedSecret = nextSecret !== null
+        ? await this.config.encryptSecret(nextSecret)
+        : null
+      if (typeof patch.appId === 'string') this.stored.appId = patch.appId.trim().slice(0, 100)
+      if (typeof patch.enabled === 'boolean') this.stored.enabled = patch.enabled
+      if (encryptedSecret !== null && nextSecret !== null) {
+        this.stored.secret = encryptedSecret
+        this.secret = nextSecret
+        this.secretError = undefined
+      }
+      this.lastError = undefined
+      try {
+        await this.persist()
+      } catch (error) {
+        this.stored.appId = previous.appId
+        this.stored.enabled = previous.enabled
+        this.stored.secret = previous.secret
+        this.secret = previous.plainSecret
+        this.secretError = previous.secretError
+        this.lastError = previous.lastError
+        throw error
+      }
+      this.touch()
+      await this.applyConnection()
+      void this.reconcile()
+    })
     return this.status()
   }
 
   async resetBinding(): Promise<FeishuStatus> {
-    this.stored = { ...this.stored, ownerOpenId: '', boundAt: 0 }
-    await this.persist()
-    this.touch()
-    this.emitStatus()
-    void this.reconcile()
+    await this.withConfigLock(async () => {
+      const previousOwner = this.stored.ownerOpenId
+      const previousBoundAt = this.stored.boundAt
+      this.stored.ownerOpenId = ''
+      this.stored.boundAt = 0
+      try {
+        await this.persist()
+      } catch (error) {
+        this.stored.ownerOpenId = previousOwner
+        this.stored.boundAt = previousBoundAt
+        throw error
+      }
+      this.touch()
+      this.emitStatus()
+      void this.reconcile()
+    })
     return this.status()
   }
 
@@ -196,6 +238,9 @@ export class FeishuService {
         card: buildTestCard(),
         uuid: feishuAskUuid('test', String(this.now()))
       })
+      this.lastError = undefined
+      this.touch()
+      this.emitStatus()
       return { ok: true, message: '测试卡片已发送' }
     } catch (error) {
       const message = this.describeError(error)
@@ -350,32 +395,49 @@ export class FeishuService {
   }
 
   private async handleMessage(message: FeishuIncomingMessage): Promise<void> {
-    if (!this.stored.enabled) return
-    if (message.chatType !== 'p2p' || !message.senderIsUser || !message.senderOpenId) return
-    if (!this.stored.ownerOpenId) {
-      this.stored = {
-        ...this.stored,
-        ownerOpenId: message.senderOpenId,
-        boundAt: this.now()
+    try {
+      if (!this.stored.enabled) return
+      if (message.chatType !== 'p2p' || !message.senderIsUser || !message.senderOpenId) return
+      if (!this.stored.ownerOpenId) {
+        const bound = await this.withConfigLock(async () => {
+          if (!this.stored.enabled) return false
+          if (this.stored.ownerOpenId) return false
+          const previousOwner = this.stored.ownerOpenId
+          const previousBoundAt = this.stored.boundAt
+          this.stored.ownerOpenId = message.senderOpenId
+          this.stored.boundAt = this.now()
+          try {
+            await this.persist()
+          } catch (error) {
+            this.stored.ownerOpenId = previousOwner
+            this.stored.boundAt = previousBoundAt
+            throw error
+          }
+          return true
+        })
+        if (!this.stored.enabled) return
+        if (bound) {
+          this.touch()
+          this.emitStatus()
+          void this.reconcile()
+          if (message.messageId) {
+            await this.transport.replyText({
+              messageId: message.messageId,
+              text: '绑定成功，之后定时任务需要你决策时会发到这里。'
+            }).catch(() => undefined)
+          }
+          return
+        }
       }
-      await this.persist().catch(() => undefined)
-      this.touch()
-      this.emitStatus()
-      void this.reconcile()
+      if (message.senderOpenId !== this.stored.ownerOpenId) return
       if (message.messageId) {
         await this.transport.replyText({
           messageId: message.messageId,
-          text: '绑定成功，之后定时任务需要你决策时会发到这里。'
+          text: '请在决策卡片上选择或填写回答。'
         }).catch(() => undefined)
       }
-      return
-    }
-    if (message.senderOpenId !== this.stored.ownerOpenId) return
-    if (message.messageId) {
-      await this.transport.replyText({
-        messageId: message.messageId,
-        text: '请在决策卡片上选择或填写回答。'
-      }).catch(() => undefined)
+    } catch {
+      // An unexpected transport error must not reject the SDK event handler.
     }
   }
 
@@ -415,6 +477,7 @@ export class FeishuService {
     const owner = this.stored.ownerOpenId
     let needsRetry = false
     const retryActive = this.stored.enabled && Boolean(this.secret)
+    if (await this.retryPendingStaleCards(retryActive)) needsRetry = true
 
     for (const task of tasks) {
       const ask = task.pendingAsk
@@ -449,17 +512,16 @@ export class FeishuService {
         (existing.runId !== ask.runId || existing.toOpenId !== owner)
       ) {
         const staleInput = fallbackCardInput(task.id, existing, byId.get(task.id))
-        await this.transport.updateCard({
-          messageId: existing.messageId,
-          card: buildResolvedCard(staleInput, { kind: 'stale' })
-        }).catch(() => undefined)
+        if (await this.updateStaleCard(existing.messageId, staleInput) === 'retry') {
+          needsRetry = true
+        }
       }
       this.sending.add(key)
       try {
         const sent = await this.transport.sendCard({
           openId: owner,
           card: buildAskCard(input),
-          uuid: feishuAskUuid(task.id, ask.runId)
+          uuid: feishuAskUuid(task.id, `${ask.runId}:${owner}`)
         })
         this.stored.cards[task.id] = {
           runId: ask.runId,
@@ -469,6 +531,7 @@ export class FeishuService {
           sentAt: now,
           ask: input
         }
+        this.updateFailures.delete(key)
         await this.persist().catch(() => undefined)
         this.lastError = undefined
         this.touch()
@@ -502,6 +565,7 @@ export class FeishuService {
       if (this.answerInFlight.has(key)) continue
       if (mapping.state === 'failed' && !mapping.messageId) {
         delete this.stored.cards[taskId]
+        this.updateFailures.delete(key)
         await this.persist().catch(() => undefined)
         continue
       }
@@ -510,11 +574,16 @@ export class FeishuService {
         if (retryActive) needsRetry = true
         continue
       }
-      const failures = this.updateFailures.get(taskId) ?? 0
+      const failures = this.updateFailures.get(key) ?? 0
       if (failures >= 3) {
-        this.stored.cards[taskId] = { ...mapping, state: 'closed', resolvedAt: now }
-        this.updateFailures.delete(taskId)
-        await this.persist().catch(() => undefined)
+        const current = this.stored.cards[taskId]
+        if (current && current.runId === mapping.runId && current.state === 'sent') {
+          this.stored.cards[taskId] = { ...mapping, state: 'closed', resolvedAt: now }
+          await this.persist().catch(() => undefined)
+          this.touch()
+          this.emitStatus()
+        }
+        this.updateFailures.delete(key)
         continue
       }
       const input = fallbackCardInput(taskId, mapping, task)
@@ -523,22 +592,92 @@ export class FeishuService {
           messageId: mapping.messageId,
           card: buildResolvedCard(input, task ? { kind: 'handled' } : { kind: 'deleted' })
         })
+        const current = this.stored.cards[taskId]
+        if (!current || current.runId !== mapping.runId || current.state !== 'sent') {
+          this.updateFailures.delete(key)
+          continue
+        }
         this.stored.cards[taskId] = { ...mapping, state: 'closed', resolvedAt: now }
-        this.updateFailures.delete(taskId)
+        this.updateFailures.delete(key)
         await this.persist().catch(() => undefined)
         this.touch()
         this.emitStatus()
       } catch (error) {
-        this.updateFailures.set(taskId, failures + 1)
-        this.lastError = this.describeError(error)
-        needsRetry = true
-        this.touch()
-        this.emitStatus()
+        const message = this.describeError(error)
+        const nextFailures = failures + 1
+        this.lastError = message
+        if (nextFailures >= 3) {
+          const current = this.stored.cards[taskId]
+          if (current && current.runId === mapping.runId && current.state === 'sent') {
+            this.stored.cards[taskId] = { ...mapping, state: 'closed', resolvedAt: now, lastError: message }
+            await this.persist().catch(() => undefined)
+          }
+          this.updateFailures.delete(key)
+          this.touch()
+          this.emitStatus()
+        } else {
+          this.updateFailures.set(key, nextFailures)
+          needsRetry = true
+          this.touch()
+          this.emitStatus()
+        }
       }
     }
 
     if (needsRetry) this.scheduleRetry()
     else this.clearRetry()
+  }
+
+  private async updateStaleCard(
+    messageId: string,
+    input: FeishuAskCardInput
+  ): Promise<'updated' | 'retry' | 'dropped'> {
+    try {
+      await this.transport.updateCard({
+        messageId,
+        card: buildResolvedCard(input, { kind: 'stale' })
+      })
+      this.staleRetries.delete(messageId)
+      return 'updated'
+    } catch (error) {
+      const failures = (this.staleRetries.get(messageId)?.failures ?? 0) + 1
+      if (failures >= 3) {
+        this.staleRetries.delete(messageId)
+      } else {
+        this.staleRetries.set(messageId, { input, failures })
+      }
+      this.lastError = this.describeError(error)
+      this.touch()
+      this.emitStatus()
+      return failures >= 3 ? 'dropped' : 'retry'
+    }
+  }
+
+  private async retryPendingStaleCards(retryActive: boolean): Promise<boolean> {
+    if (this.staleRetries.size === 0) return false
+    if (!this.connected) return retryActive
+    let needsRetry = false
+    for (const [messageId, pending] of Array.from(this.staleRetries.entries())) {
+      try {
+        await this.transport.updateCard({
+          messageId,
+          card: buildResolvedCard(pending.input, { kind: 'stale' })
+        })
+        this.staleRetries.delete(messageId)
+      } catch (error) {
+        const failures = pending.failures + 1
+        if (failures >= 3) {
+          this.staleRetries.delete(messageId)
+        } else {
+          pending.failures = failures
+          needsRetry = true
+        }
+        this.lastError = this.describeError(error)
+        this.touch()
+        this.emitStatus()
+      }
+    }
+    return needsRetry
   }
 
   private async handleCardAction(event: FeishuCardActionEvent): Promise<FeishuCardResponse> {
@@ -565,6 +704,10 @@ export class FeishuService {
           return { toast: { type: 'warning', content: '无效的操作' } }
         }
       }
+      const key = `${action.taskId}:${action.runId}`
+      if (this.answerInFlight.has(key)) {
+        return { toast: { type: 'warning', content: '正在提交，请稍候' } }
+      }
       const task = this.tasks.list().find((item) => item.id === action.taskId)
       const ask = task?.pendingAsk
       if (!task || !ask || ask.runId !== action.runId) {
@@ -580,7 +723,6 @@ export class FeishuService {
         options: ask.options,
         askedAt: ask.askedAt
       }
-      const key = `${task.id}:${ask.runId}`
       if (action.kind === 'choice') {
         if (action.index < 0 || action.index >= ask.options.length) {
           return { toast: { type: 'warning', content: '无效的选项' } }
@@ -623,7 +765,10 @@ export class FeishuService {
         toast: { type: 'success', content: '已提交，任务继续运行' }
       }
     } catch (error) {
-      return { toast: { type: 'error', content: this.describeError(error) } }
+      this.lastError = this.describeError(error)
+      this.touch()
+      this.emitStatus()
+      return { toast: { type: 'error', content: '处理失败，请稍后重试' } }
     }
   }
 
@@ -664,16 +809,17 @@ export class FeishuService {
     outcome: { kind: 'choice'; label: string } | { kind: 'text'; text: string }
   ): Promise<void> {
     const existing = this.stored.cards[action.taskId]
+    const sameRun = existing?.runId === action.runId
     this.stored.cards[action.taskId] = {
       runId: action.runId,
       toOpenId: this.stored.ownerOpenId,
-      messageId: event.messageId || existing?.messageId || '',
+      messageId: event.messageId || (sameRun ? existing?.messageId ?? '' : ''),
       state: 'answered',
       answer: outcome.kind === 'choice' ? outcome.label : outcome.text,
       answerKind: outcome.kind,
-      sentAt: existing?.sentAt ?? this.now(),
+      sentAt: sameRun ? existing?.sentAt ?? this.now() : this.now(),
       resolvedAt: this.now(),
-      ask: existing?.ask ?? input
+      ask: sameRun && existing?.ask ? existing.ask : input
     }
     await this.persist().catch(() => undefined)
     this.touch()

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ActionResult, FeishuStatus, ScheduledTask } from '@shared/types'
-import { FeishuConfigStore, type SecretCipher } from '../src/main/feishuConfig'
+import { FeishuConfigStore, defaultFeishuConfig, type SecretCipher } from '../src/main/feishuConfig'
 import { FeishuService } from '../src/main/feishu'
 import type {
   FeishuCardActionEvent,
@@ -29,23 +29,32 @@ const fakeCipher: SecretCipher = {
 class FakeTransport implements FeishuTransport {
   handlers: FeishuTransportHandlers | null = null
   sent: Array<{ openId: string; card: FeishuCard; uuid: string }> = []
+  attempted: Array<{ openId: string; card: FeishuCard; uuid: string }> = []
   updated: Array<{ messageId: string; card: FeishuCard }> = []
   replies: Array<{ messageId: string; text: string }> = []
   starts = 0
   failSends = false
   failUpdates = false
+  failStart = false
   nextMessageId = 1
+  private uuidToMessageId = new Map<string, string>()
 
   async start(_credentials: FeishuCredentials, handlers: FeishuTransportHandlers): Promise<void> {
     this.starts += 1
+    if (this.failStart) throw new Error('start failed')
     this.handlers = handlers
     handlers.onStatus({ state: 'connected' })
   }
   async stop(): Promise<void> { this.handlers = null }
   async sendCard(input: { openId: string; card: FeishuCard; uuid: string }) {
+    this.attempted.push(input)
     if (this.failSends) throw new Error('send failed')
+    const existing = this.uuidToMessageId.get(input.uuid)
+    if (existing) return { messageId: existing }
     this.sent.push(input)
-    return { messageId: `om_${this.nextMessageId++}` }
+    const messageId = `om_${this.nextMessageId++}`
+    this.uuidToMessageId.set(input.uuid, messageId)
+    return { messageId }
   }
   async updateCard(input: { messageId: string; card: FeishuCard }) {
     if (this.failUpdates) throw new Error('update failed')
@@ -103,11 +112,13 @@ async function setup(options: { now?: () => number; retryMs?: number } = {}) {
   const tasks: ScheduledTask[] = []
   const calls: Array<{ id: string; answer: { choice?: number; text?: string } }> = []
   let answerResult: ActionResult = { ok: true }
+  let answerHook: (() => Promise<void>) | null = null
   let registerImpl: ((options: FeishuRegistrationOptions) => Promise<FeishuRegistrationResult>) | null = null
   const source = {
     list: () => tasks,
     answerAsk: async (id: string, answer: { choice?: number; text?: string }) => {
       calls.push({ id, answer })
+      if (answerHook) await answerHook()
       if (!answerResult.ok) return answerResult
       const task = tasks.find((item) => item.id === id)
       if (task) delete task.pendingAsk
@@ -140,6 +151,7 @@ async function setup(options: { now?: () => number; retryMs?: number } = {}) {
     qr,
     service,
     setAnswerResult: (result: ActionResult) => { answerResult = result },
+    setAnswerHook: (fn: (() => Promise<void>) | null) => { answerHook = fn },
     setRegister: (fn: (options: FeishuRegistrationOptions) => Promise<FeishuRegistrationResult>) => {
       registerImpl = fn
     }
@@ -188,6 +200,11 @@ describe('FeishuService core', () => {
     const stored = await ctx.config.read()
     expect(stored.secret).not.toBe('')
     expect(stored.appId).toBe('cli_2')
+    expect(ctx.service.status().configured).toBe(true)
+    await ctx.service.updateConfig({ appId: 'cli_3', appSecret: '   ' })
+    const afterWhitespace = await ctx.config.read()
+    expect(afterWhitespace.secret).toBe(stored.secret)
+    expect(afterWhitespace.appId).toBe('cli_3')
     expect(ctx.service.status().configured).toBe(true)
   })
 
@@ -294,7 +311,48 @@ describe('FeishuService core', () => {
     now += 1_000
     await ctx.service.reconcile()
     expect(ctx.transport.sent).toHaveLength(1)
+    expect(ctx.transport.sent[0].uuid).toBe(ctx.transport.attempted[0].uuid)
     expect((await ctx.config.read()).cards['task-1'].state).toBe('sent')
+  })
+
+  it('reuses the idempotency uuid for the same owner and dedupes duplicate sends', async () => {
+    let now = 10_000
+    const ctx = await connected({ now: () => now, retryMs: 1_000 })
+    ctx.transport.failSends = true
+    ctx.tasks.push(makeTask({ pendingAsk: { ...PENDING } }))
+    await ctx.service.reconcile()
+    expect(ctx.transport.attempted).toHaveLength(1)
+    ctx.transport.failSends = false
+    now += 1_000
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(1)
+    expect(ctx.transport.sent[0].uuid).toBe(ctx.transport.attempted[0].uuid)
+    const first = await ctx.transport.sendCard({
+      openId: 'ou_owner',
+      card: { schema: '2.0' },
+      uuid: ctx.transport.sent[0].uuid
+    })
+    expect(first.messageId).toBe('om_1')
+    expect(ctx.transport.sent).toHaveLength(1)
+  })
+
+  it('auto-retries a failed send on the retry timer', async () => {
+    let now = 10_000
+    const ctx = await connected({ now: () => now, retryMs: 10 })
+    ctx.transport.failSends = true
+    ctx.tasks.push(makeTask({ pendingAsk: { ...PENDING } }))
+    await ctx.service.reconcile()
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('failed')
+    ctx.transport.failSends = false
+    now += 10
+    let state = 'failed'
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      state = (await ctx.config.read()).cards['task-1']?.state ?? ''
+      if (state === 'sent' && ctx.transport.sent.length === 1) break
+    }
+    expect(ctx.transport.sent).toHaveLength(1)
+    expect(state).toBe('sent')
   })
 
   it('closes the card when the ask is answered or ignored in the app', async () => {
@@ -360,6 +418,7 @@ describe('FeishuService core', () => {
     await ctx.service.reconcile()
     expect(ctx.transport.sent).toHaveLength(2)
     expect(ctx.transport.sent[1].openId).toBe('ou_new')
+    expect(ctx.transport.sent[1].uuid).not.toBe(ctx.transport.sent[0].uuid)
     expect(JSON.stringify(ctx.transport.updated.at(-1)?.card)).toContain('该问题已处理或已失效')
   })
 
@@ -379,6 +438,166 @@ describe('FeishuService core', () => {
     })
     expect((await ctx.service.sendTest()).ok).toBe(true)
     expect(JSON.stringify(ctx.transport.sent[0].card)).toContain('飞书决策链路测试')
+  })
+
+  it('clears lastError after sendTest succeeds', async () => {
+    const ctx = await connected()
+    ctx.transport.failSends = true
+    expect((await ctx.service.sendTest()).ok).toBe(false)
+    expect(ctx.service.status().lastError).toContain('send failed')
+    ctx.transport.failSends = false
+    expect((await ctx.service.sendTest()).ok).toBe(true)
+    expect(ctx.service.status().lastError).toBeUndefined()
+  })
+
+  it('marks the old card stale and sends a new card when the run changes', async () => {
+    const ctx = await connected()
+    const task = makeTask({ pendingAsk: { ...PENDING } })
+    ctx.tasks.push(task)
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(1)
+    task.pendingAsk = { ...PENDING, runId: 'run-2' }
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(1)
+    expect(ctx.transport.updated[0].messageId).toBe('om_1')
+    expect(JSON.stringify(ctx.transport.updated[0].card)).toContain('该问题已处理或已失效')
+    expect(ctx.transport.sent).toHaveLength(2)
+    const stored = await ctx.config.read()
+    expect(stored.cards['task-1']).toMatchObject({
+      runId: 'run-2',
+      messageId: 'om_2',
+      state: 'sent'
+    })
+  })
+
+  it('retries a failed stale card update on the next reconcile', async () => {
+    const ctx = await connected()
+    const task = makeTask({ pendingAsk: { ...PENDING } })
+    ctx.tasks.push(task)
+    await ctx.service.reconcile()
+    ctx.transport.failUpdates = true
+    task.pendingAsk = { ...PENDING, runId: 'run-2' }
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(2)
+    expect(ctx.transport.updated).toHaveLength(0)
+    expect((await ctx.config.read()).cards['task-1'].messageId).toBe('om_2')
+    ctx.transport.failUpdates = false
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(1)
+    expect(ctx.transport.updated[0].messageId).toBe('om_1')
+    expect(JSON.stringify(ctx.transport.updated[0].card)).toContain('该问题已处理或已失效')
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(1)
+  })
+
+  it('stops retrying a stale card update after three failures', async () => {
+    const ctx = await connected()
+    const task = makeTask({ pendingAsk: { ...PENDING } })
+    ctx.tasks.push(task)
+    await ctx.service.reconcile()
+    ctx.transport.failUpdates = true
+    task.pendingAsk = { ...PENDING, runId: 'run-2' }
+    await ctx.service.reconcile()
+    await ctx.service.reconcile()
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(2)
+    expect(ctx.transport.updated).toHaveLength(0)
+    ctx.transport.failUpdates = false
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(0)
+  })
+
+  it('retries a failed card close on the next reconcile', async () => {
+    const ctx = await connected()
+    const task = makeTask({ pendingAsk: { ...PENDING } })
+    ctx.tasks.push(task)
+    await ctx.service.reconcile()
+    delete task.pendingAsk
+    ctx.transport.failUpdates = true
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(0)
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('sent')
+    ctx.transport.failUpdates = false
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(1)
+    expect(JSON.stringify(ctx.transport.updated[0].card)).toContain('已在应用内处理')
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('closed')
+  })
+
+  it('closes the mapping after three failed card updates without further retries', async () => {
+    const ctx = await connected()
+    const task = makeTask({ pendingAsk: { ...PENDING } })
+    ctx.tasks.push(task)
+    await ctx.service.reconcile()
+    delete task.pendingAsk
+    ctx.transport.failUpdates = true
+    await ctx.service.reconcile()
+    await ctx.service.reconcile()
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('sent')
+    await ctx.service.reconcile()
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('closed')
+    expect(ctx.transport.updated).toHaveLength(0)
+    ctx.transport.failUpdates = false
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(0)
+  })
+
+  it('reports an invalid stored secret as unconfigured with lastError', async () => {
+    const ctx = await setup()
+    await ctx.config.write({
+      ...defaultFeishuConfig(),
+      enabled: true,
+      appId: 'cli_1',
+      secret: Buffer.from('not-encrypted').toString('base64')
+    })
+    await ctx.service.initialize()
+    const status = ctx.service.status()
+    expect(status.enabled).toBe(true)
+    expect(status.hasSecret).toBe(true)
+    expect(status.configured).toBe(false)
+    expect(status.askRoutingActive).toBe(false)
+    expect(status.connected).toBe(false)
+    expect(status.lastError).toContain('凭证读取失败')
+    expect(ctx.transport.starts).toBe(0)
+  })
+
+  it('records the error and stays disconnected when transport.start throws', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.transport.failStart = true
+    const status = await ctx.service.updateConfig({ enabled: true, appId: 'cli_1', appSecret: 'sec_1' })
+    expect(status.enabled).toBe(true)
+    expect(status.configured).toBe(true)
+    expect(status.connected).toBe(false)
+    expect(status.connecting).toBe(false)
+    expect(status.lastError).toContain('start failed')
+    expect(ctx.transport.handlers).toBeNull()
+  })
+
+  it('rolls back credential changes when persisting fails', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    const originalWrite = ctx.config.write.bind(ctx.config)
+    let failNext = true
+    ctx.config.write = async (config) => {
+      if (failNext) {
+        failNext = false
+        throw new Error('disk full')
+      }
+      await originalWrite(config)
+    }
+    await expect(
+      ctx.service.updateConfig({ enabled: true, appId: 'cli_1', appSecret: 'sec_1' })
+    ).rejects.toThrow('disk full')
+    const status = ctx.service.status()
+    expect(status.enabled).toBe(false)
+    expect(status.configured).toBe(false)
+    expect(status.askRoutingActive).toBe(false)
+    expect(status.connected).toBe(false)
+    expect(ctx.transport.starts).toBe(0)
+    const stored = await ctx.config.read()
+    expect(stored.enabled).toBe(false)
+    expect(stored.secret).toBe('')
   })
 })
 
@@ -509,5 +728,67 @@ describe('FeishuService card actions', () => {
       actionValue: { v: 1, kind: 'test' }
     })
     expect(denied.toast?.content).toContain('无权回答')
+  })
+
+  it('guards in-flight answers during reconcile and duplicate clicks', async () => {
+    const ctx = await withAsk()
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    ctx.setAnswerHook(() => gate)
+    const first = ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId: 'task-1', runId: 'run-1', kind: 'choice', index: 0 }
+    })
+    await Promise.resolve()
+    expect(ctx.calls).toHaveLength(1)
+    const duplicate = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId: 'task-1', runId: 'run-1', kind: 'choice', index: 1 }
+    })
+    expect(duplicate.toast?.content).toContain('正在提交')
+    expect(ctx.calls).toHaveLength(1)
+    delete ctx.task.pendingAsk
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(0)
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('sent')
+    release()
+    const response = await first
+    expect(response.toast?.type).toBe('success')
+    expect(ctx.calls).toEqual([{ id: 'task-1', answer: { choice: 0 } }])
+    await ctx.service.reconcile()
+    expect(ctx.transport.updated).toHaveLength(0)
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('answered')
+  })
+
+  it('records unexpected action errors and returns a generic toast', async () => {
+    const ctx = await withAsk()
+    ctx.setAnswerHook(async () => { throw new Error('boom secret detail') })
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId: 'task-1', runId: 'run-1', kind: 'choice', index: 0 }
+    })
+    expect(response.toast?.type).toBe('error')
+    expect(response.toast?.content).toBe('处理失败，请稍后重试')
+    expect(response.toast?.content).not.toContain('boom')
+    expect(ctx.service.status().lastError).toBe('boom secret detail')
+    expect((await ctx.config.read()).cards['task-1'].state).toBe('sent')
+  })
+
+  it('does not reuse card fields from a different run when recording an answer', async () => {
+    const ctx = await withAsk()
+    ctx.task.pendingAsk = { ...PENDING, runId: 'run-2' }
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: '',
+      actionValue: { v: 1, taskId: 'task-1', runId: 'run-2', kind: 'choice', index: 0 }
+    })
+    expect(response.toast?.type).toBe('success')
+    const stored = await ctx.config.read()
+    expect(stored.cards['task-1'].runId).toBe('run-2')
+    expect(stored.cards['task-1'].messageId).toBe('')
+    expect(stored.cards['task-1'].ask?.runId).toBe('run-2')
   })
 })
