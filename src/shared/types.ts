@@ -220,6 +220,34 @@ export interface LocalApiInfo {
   token: string | null
 }
 
+export type FeishuCardColor =
+  | 'blue'
+  | 'wathet'
+  | 'turquoise'
+  | 'green'
+  | 'yellow'
+  | 'orange'
+  | 'red'
+  | 'carmine'
+  | 'violet'
+  | 'purple'
+  | 'indigo'
+  | 'grey'
+export const FEISHU_CARD_COLORS: FeishuCardColor[] = [
+  'blue',
+  'wathet',
+  'turquoise',
+  'green',
+  'yellow',
+  'orange',
+  'red',
+  'carmine',
+  'violet',
+  'purple',
+  'indigo',
+  'grey'
+]
+
 export interface FeishuStatus {
   enabled: boolean
   configured: boolean
@@ -319,6 +347,10 @@ export interface ScheduledTask {
   autoApprove?: boolean
   /** 连续自动回答上限，仅在 autoApprove 为真时有效。 */
   autoAnswerLimit?: number
+  /** 飞书卡片可选标签，显示在问题标题前。 */
+  feishuTag?: string
+  /** 飞书卡片头部颜色。 */
+  feishuColor?: FeishuCardColor
   sessionMode?: 'new' | 'resume' | 'existing'
   resumeSessionId?: string
   schedule: ScheduleSpec

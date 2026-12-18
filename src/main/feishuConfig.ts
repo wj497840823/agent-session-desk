@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { FEISHU_CARD_COLORS, type FeishuCardColor } from '@shared/types'
 import type { FeishuAskCardInput } from './feishuCards'
 
 export interface SecretCipher {
@@ -66,6 +67,11 @@ function sanitizeAsk(value: unknown): FeishuAskCardInput | undefined {
       .slice(0, 5)
       .map((item) => item.slice(0, 200))
     : []
+  const tag = typeof record.tag === 'string' ? record.tag.trim().slice(0, 40) : ''
+  const color = typeof record.color === 'string' &&
+    FEISHU_CARD_COLORS.includes(record.color as FeishuCardColor)
+    ? record.color as FeishuCardColor
+    : undefined
   return {
     taskId,
     runId,
@@ -76,7 +82,9 @@ function sanitizeAsk(value: unknown): FeishuAskCardInput | undefined {
     options,
     askedAt: typeof record.askedAt === 'number' && Number.isFinite(record.askedAt)
       ? record.askedAt
-      : 0
+      : 0,
+    ...(tag ? { tag } : {}),
+    ...(color ? { color } : {})
   }
 }
 

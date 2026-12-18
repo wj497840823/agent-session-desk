@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { FeishuCardColor } from '@shared/types'
 
 export type FeishuCard = Record<string, unknown>
 
@@ -11,6 +12,8 @@ export interface FeishuAskCardInput {
   text: string
   options: string[]
   askedAt: number
+  tag?: string
+  color?: FeishuCardColor
 }
 
 export type FeishuCardOutcome =
@@ -29,7 +32,8 @@ const MAX_OPTIONS = 5
 const MAX_TITLE = 200
 const MAX_OPTION = 200
 const MAX_CARD_TEXT = 3500
-const MAX_PROJECT = 120
+const MAX_PROJECT = 300
+const MAX_TAG = 40
 const MAX_ANSWER_PREVIEW = 500
 const TEXT_SUBMIT_PREFIX = 'feishu_text_submit__'
 const TEXT_SUBMIT_RE = /^feishu_text_submit__([A-Za-z0-9-]{1,80})__([A-Za-z0-9-]{1,80})$/
@@ -75,9 +79,10 @@ export function formatFeishuTime(timestamp: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-function projectLabel(projectPath: string): string {
-  const parts = projectPath.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean)
-  return truncate(parts[parts.length - 1] ?? projectPath, MAX_PROJECT)
+function cardTitle(input: Pick<FeishuAskCardInput, 'title' | 'tag'>): string {
+  const base = input.title || '需要你回答'
+  const title = input.tag ? `【${truncate(input.tag, MAX_TAG)}】${base}` : base
+  return truncate(title, MAX_TITLE)
 }
 
 function textLimit(value: string): string {
@@ -86,7 +91,8 @@ function textLimit(value: string): string {
 }
 
 function metaLine(input: Pick<FeishuAskCardInput, 'taskName' | 'projectPath' | 'askedAt'>): string {
-  return `**任务**：${escapeMarkdown(input.taskName)}\n**项目**：${escapeMarkdown(projectLabel(input.projectPath))}\n**时间**：${formatFeishuTime(input.askedAt)}`
+  const project = truncate(input.projectPath, MAX_PROJECT) || '（未知）'
+  return `**任务**：${escapeMarkdown(input.taskName)}\n**项目**：${escapeMarkdown(project)}\n**时间**：${formatFeishuTime(input.askedAt)}`
 }
 
 export function textSubmitButtonName(taskId: string, runId: string): string {
@@ -169,9 +175,9 @@ export function buildAskCard(input: FeishuAskCardInput): FeishuCard {
     schema: '2.0',
     config: { update_multi: true, enable_forward: false },
     header: {
-      title: { tag: 'plain_text', content: truncate(input.title || '需要你回答', MAX_TITLE) },
+      title: { tag: 'plain_text', content: cardTitle(input) },
       subtitle: { tag: 'plain_text', content: `来源：${truncate(input.taskName, MAX_TITLE)}` },
-      template: 'blue'
+      template: input.color ?? 'blue'
     },
     body: {
       elements: [
@@ -209,7 +215,7 @@ export function buildResolvedCard(input: FeishuAskCardInput, outcome: FeishuCard
     schema: '2.0',
     config: { update_multi: true, enable_forward: false },
     header: {
-      title: { tag: 'plain_text', content: truncate(input.title || '需要你回答', MAX_TITLE) },
+      title: { tag: 'plain_text', content: cardTitle(input) },
       subtitle: { tag: 'plain_text', content: `来源：${truncate(input.taskName, MAX_TITLE)}` },
       template: submitted ? 'green' : 'grey'
     },

@@ -98,13 +98,47 @@ describe('feishuCards', () => {
       ...input,
       title: '标'.repeat(300),
       text: '文'.repeat(5000),
-      projectPath: 'E:\\repo\\' + 'p'.repeat(200),
+      projectPath: 'E:/repo/' + 'p'.repeat(400),
       options: ['选'.repeat(300)]
     })
     const json = JSON.stringify(card)
     expect(json).toContain('内容已截断，完整内容请在应用中查看')
+    const meta = markdownContents(card)[1]
+    const projectLine = meta.split('\n')[1]
+    expect(projectLine).toContain('E:/repo/')
+    expect(projectLine.endsWith('…')).toBe(true)
+    expect(projectLine).not.toContain('p'.repeat(300))
+    expect(Array.from(projectLine.slice('**项目**：'.length))).toHaveLength(300)
     expect(truncate('abcdef', 4)).toBe('abc…')
     expect(formatFeishuTime(new Date(2026, 11, 18, 9, 5).getTime())).toBe('2026-12-18 09:05')
+  })
+
+  it('shows the full project path in metadata and falls back when empty', () => {
+    const full = buildAskCard({ ...input, projectPath: 'E:\\work\\deep\\repo\\app' })
+    expect(markdownContents(full)[1]).toContain('**项目**：E:&#92;work&#92;deep&#92;repo&#92;app')
+    const empty = buildAskCard({ ...input, projectPath: '' })
+    expect(markdownContents(empty)[1]).toContain('**项目**：（未知）')
+  })
+
+  it('adds a tag prefix and header color to ask cards', () => {
+    const card = buildAskCard({ ...input, tag: '生产巡检', color: 'carmine' })
+    const header = card.header as { title: { content: string }; template: string }
+    expect(header.title.content).toBe('【生产巡检】选哪个方案')
+    expect(header.template).toBe('carmine')
+    const plain = buildAskCard(input)
+    expect((plain.header as { template: string }).template).toBe('blue')
+    expect((plain.header as { title: { content: string } }).title.content).toBe('选哪个方案')
+
+    const long = buildAskCard({
+      ...input,
+      tag: '标'.repeat(60),
+      title: '题'.repeat(300)
+    })
+    const longHeader = long.header as { title: { content: string } }
+    expect(longHeader.title.content.startsWith('【')).toBe(true)
+    expect(longHeader.title.content).toContain('…】')
+    expect(Array.from(longHeader.title.content)).toHaveLength(200)
+    expect(longHeader.title.content.endsWith('…')).toBe(true)
   })
 
   it('truncates unicode text by code point without splitting surrogate pairs', () => {
@@ -199,6 +233,22 @@ describe('feishuCards', () => {
     expect(JSON.stringify(buildResolvedCard(input, { kind: 'stale' }))).toContain('该问题已处理或已失效')
   })
 
+  it('includes the tag in resolved cards while keeping status colors', () => {
+    const tagged = { ...input, tag: '生产巡检', color: 'red' as const }
+    const choice = buildResolvedCard(tagged, { kind: 'choice', label: '方案 A' })
+    expect((choice.header as { title: { content: string } }).title.content)
+      .toBe('【生产巡检】选哪个方案')
+    expect((choice.header as { template: string }).template).toBe('green')
+    const text = buildResolvedCard(tagged, { kind: 'text', text: '好' })
+    expect((text.header as { title: { content: string } }).title.content)
+      .toBe('【生产巡检】选哪个方案')
+    expect((text.header as { template: string }).template).toBe('green')
+    const handled = buildResolvedCard(tagged, { kind: 'handled' })
+    expect((handled.header as { title: { content: string } }).title.content)
+      .toBe('【生产巡检】选哪个方案')
+    expect((handled.header as { template: string }).template).toBe('grey')
+  })
+
   it('escapes markdown with html entities in dynamic metadata and resolved outcomes', () => {
     const escapes: Record<string, string> = {
       '&': '&#38;',
@@ -228,7 +278,7 @@ describe('feishuCards', () => {
     expect(tricky.schema).toBe('2.0')
     const contents = markdownContents(tricky)
     expect(contents[1]).toContain('**任务**：&#35; 任务 &#42;重点&#42; &#38; 说明')
-    expect(contents[1]).toContain('**项目**：&#91;app&#93;')
+    expect(contents[1]).toContain('**项目**：E:&#92;repo&#92;&#91;app&#93;')
     expect(contents[2]).toBe(
       '**你选择了「&#42;&#42;推荐&#42;&#42; &#91;链接&#93;&#40;x&#41;」**'
     )

@@ -60,7 +60,9 @@ function askCardInputFromTask(task: ScheduledTask): FeishuAskCardInput | null {
     title: ask.title,
     text: ask.text,
     options: ask.options,
-    askedAt: ask.askedAt
+    askedAt: ask.askedAt,
+    ...(task.feishuTag ? { tag: task.feishuTag } : {}),
+    ...(task.feishuColor ? { color: task.feishuColor } : {})
   }
 }
 
@@ -78,7 +80,9 @@ function fallbackCardInput(
     title: '需要你回答',
     text: '',
     options: [],
-    askedAt: mapping.sentAt
+    askedAt: mapping.sentAt,
+    ...(task?.feishuTag ? { tag: task.feishuTag } : {}),
+    ...(task?.feishuColor ? { color: task.feishuColor } : {})
   }
 }
 
@@ -957,7 +961,9 @@ export class FeishuService {
         title: ask.title,
         text: ask.text,
         options: ask.options,
-        askedAt: ask.askedAt
+        askedAt: ask.askedAt,
+        ...(task.feishuTag ? { tag: task.feishuTag } : {}),
+        ...(task.feishuColor ? { color: task.feishuColor } : {})
       }
       if (action.kind === 'choice') {
         if (action.index < 0 || action.index >= ask.options.length) {

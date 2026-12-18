@@ -9,6 +9,7 @@ import type {
   AskInboxItem,
   EventDispatchResult,
   ExternalEvent,
+  FeishuCardColor,
   ScheduledTask,
   ScheduledTaskActiveRun,
   ScheduledTaskAsk,
@@ -27,6 +28,7 @@ import type {
   UsageSummary,
   UsageTotals
 } from '@shared/types'
+import { FEISHU_CARD_COLORS } from '@shared/types'
 import { computeNextRun, isValidSchedule } from '@shared/schedule'
 import { estimateCost } from '@shared/usage'
 import { buildClaudeLaunch, CLAUDE_CLI_HINT, resolveClaudeLauncher } from './claudeCli'
@@ -1151,6 +1153,8 @@ export class ScheduledTaskService {
         maxBudgetUsd: undefined,
         autoApprove: undefined,
         autoAnswerLimit: undefined,
+        feishuTag: undefined,
+        feishuColor: undefined,
         timeoutMinutes: timeoutValue,
         retryMinutes: retryValue,
         maxRetries: maxRetriesValue,
@@ -1168,6 +1172,18 @@ export class ScheduledTaskService {
     if (maxBudgetUsd !== undefined &&
       (typeof maxBudgetUsd !== 'number' || !Number.isFinite(maxBudgetUsd) || maxBudgetUsd < 0 || maxBudgetUsd > 1000)) {
       throw new Error('预算必须是 0–1000 之间的数字')
+    }
+    const rawTag = typeof input.feishuTag === 'string' ? input.feishuTag.trim() : ''
+    if (rawTag.length > 40) throw new Error('飞书标签不能超过 40 个字符')
+    if (/[\x00-\x1f\x7f]/.test(rawTag)) throw new Error('飞书标签包含非法字符')
+    const feishuTag = rawTag || undefined
+    const rawColor: unknown = input.feishuColor
+    let feishuColor: FeishuCardColor | undefined
+    if (rawColor !== undefined && rawColor !== null && rawColor !== '') {
+      if (typeof rawColor !== 'string' || !FEISHU_CARD_COLORS.includes(rawColor as FeishuCardColor)) {
+        throw new Error('非法飞书卡片颜色')
+      }
+      feishuColor = rawColor as FeishuCardColor
     }
     const sessionMode = input.sessionMode === 'resume' || input.sessionMode === 'existing'
       ? input.sessionMode
@@ -1197,6 +1213,8 @@ export class ScheduledTaskService {
       maxBudgetUsd,
       autoApprove: autoApprove || undefined,
       autoAnswerLimit: autoApprove ? (autoAnswerLimit ?? DEFAULT_AUTO_ANSWER_LIMIT) : undefined,
+      feishuTag,
+      feishuColor,
       timeoutMinutes: timeoutValue,
       retryMinutes: retryValue,
       maxRetries: maxRetriesValue,

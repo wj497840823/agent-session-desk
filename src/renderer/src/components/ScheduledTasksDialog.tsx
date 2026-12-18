@@ -24,6 +24,7 @@ import type {
   UsageSummary,
   UsageTotals
 } from '@shared/types'
+import { FEISHU_CARD_COLORS, type FeishuCardColor } from '@shared/types'
 import { WEEKDAY_LABELS, describeSchedule } from '@shared/schedule'
 import { formatCompactTokens, formatUsageCost } from '@shared/usage'
 import { useStore } from '../store'
@@ -40,6 +41,21 @@ const PERMISSION_OPTIONS: Array<{ value: TerminalPermissionMode; label: string }
   { value: 'follow', label: '跟随 Claude 设置' }
 ]
 
+const FEISHU_COLOR_LABELS: Record<FeishuCardColor, string> = {
+  blue: '蓝',
+  wathet: '浅蓝',
+  turquoise: '青绿',
+  green: '绿',
+  yellow: '黄',
+  orange: '橙',
+  red: '红',
+  carmine: '洋红',
+  violet: '紫罗兰',
+  purple: '紫',
+  indigo: '靛蓝',
+  grey: '灰'
+}
+
 type Mode = 'list' | 'edit' | 'logs' | 'usage'
 
 interface FormState {
@@ -51,6 +67,8 @@ interface FormState {
   permissionMode: TerminalPermissionMode
   model: string
   maxBudgetUsd: string
+  feishuTag: string
+  feishuColor: string
   autoApprove: boolean
   autoAnswerLimit: string
   timeoutMinutes: string
@@ -99,6 +117,8 @@ function defaultForm(): FormState {
     permissionMode: 'plan',
     model: '',
     maxBudgetUsd: '',
+    feishuTag: '',
+    feishuColor: '',
     autoApprove: false,
     autoAnswerLimit: '3',
     timeoutMinutes: '60',
@@ -128,6 +148,8 @@ function formFromTask(task: ScheduledTask): FormState {
     permissionMode: task.permissionMode ?? 'plan',
     model: task.model ?? '',
     maxBudgetUsd: task.maxBudgetUsd === undefined ? '' : String(task.maxBudgetUsd),
+    feishuTag: task.feishuTag ?? '',
+    feishuColor: task.feishuColor ?? '',
     autoApprove: task.autoApprove === true,
     autoAnswerLimit: String(task.autoAnswerLimit ?? 3),
     timeoutMinutes: String(task.timeoutMinutes ?? 60),
@@ -377,6 +399,8 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
               permissionMode: form.permissionMode,
               model: form.model.trim() || undefined,
               maxBudgetUsd: form.maxBudgetUsd.trim() ? Number(form.maxBudgetUsd) : undefined,
+              feishuTag: form.feishuTag.trim() || undefined,
+              feishuColor: (form.feishuColor || undefined) as FeishuCardColor | undefined,
               autoApprove: form.autoApprove || undefined,
               autoAnswerLimit: form.autoApprove ? Number(form.autoAnswerLimit) : undefined,
               sessionMode: form.sessionMode,
@@ -608,6 +632,9 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
                     <div className="scheduled-main">
                       <div className="scheduled-name">
                         <span>{task.name}</span>
+                        {task.feishuTag && (
+                          <span className="muted" title="飞书标签">【{task.feishuTag}】</span>
+                        )}
                         <span className={`scheduled-type ${task.type}`}>{task.type === 'claude' ? 'Claude' : '命令'}</span>
                         {task.type === 'claude' && (
                           <span
@@ -807,6 +834,24 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
                       <input value={form.maxBudgetUsd} inputMode="decimal" onChange={(event) => setForm({ ...form, maxBudgetUsd: event.target.value })} placeholder="例如 1.5" />
                     </label>
                   </div>
+                  <div className="scheduled-form-grid">
+                    <label className="settings-field">
+                      <span>飞书标签（可选）</span>
+                      <input value={form.feishuTag} maxLength={40} onChange={(event) => setForm({ ...form, feishuTag: event.target.value })} placeholder="例如：生产巡检" />
+                    </label>
+                    <label className="settings-field">
+                      <span>飞书卡片颜色</span>
+                      <select value={form.feishuColor} onChange={(event) => setForm({ ...form, feishuColor: event.target.value })}>
+                        <option value="">默认（蓝色）</option>
+                        {FEISHU_CARD_COLORS.map((color) => (
+                          <option key={color} value={color}>{FEISHU_COLOR_LABELS[color]}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <p className="dialog-hint">
+                    标签显示在飞书问题卡片标题前（如【生产巡检】…），颜色用于卡片头部；仅影响发往飞书的决策卡片。
+                  </p>
                   {form.permissionMode === 'bypassPermissions' && (
                     <p className="dialog-hint" style={{ color: 'var(--danger)' }}>
                       bypassPermissions 会跳过所有权限检查，仅建议在隔离环境使用；公司策略可能禁用。

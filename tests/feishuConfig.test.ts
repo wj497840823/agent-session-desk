@@ -159,7 +159,9 @@ describe('FeishuConfigStore', () => {
             title: '选哪个',
             text: '说明',
             options: ['A', 'B'],
-            askedAt: 9
+            askedAt: 9,
+            tag: '  生产巡检  ',
+            color: 'orange'
           }
         },
         'bad-state': { runId: 'r', state: 'unknown', sentAt: 1 },
@@ -169,6 +171,37 @@ describe('FeishuConfigStore', () => {
     expect(parsed.enabled).toBe(true)
     expect(Object.keys(parsed.cards)).toEqual(['task-1'])
     expect(parsed.cards['task-1'].ask?.options).toEqual(['A', 'B'])
+    expect(parsed.cards['task-1'].ask?.tag).toBe('生产巡检')
+    expect(parsed.cards['task-1'].ask?.color).toBe('orange')
+  })
+
+  it('sanitizes stored ask tags and drops invalid colors', () => {
+    const ask = (overrides: Record<string, unknown>) => ({
+      version: 1,
+      cards: {
+        'task-1': {
+          runId: 'run-1',
+          state: 'sent',
+          sentAt: 1,
+          ask: {
+            taskId: 'task-1',
+            runId: 'run-1',
+            askedAt: 1,
+            tag: overrides.tag,
+            color: overrides.color
+          }
+        }
+      }
+    })
+    const long = parseStoredFeishuConfig(ask({ tag: '标'.repeat(60) }))
+    expect(long.cards['task-1'].ask?.tag).toHaveLength(40)
+    expect(long.cards['task-1'].ask?.color).toBeUndefined()
+    const invalid = parseStoredFeishuConfig(ask({ tag: '   ', color: 'pink' }))
+    expect(invalid.cards['task-1'].ask?.tag).toBeUndefined()
+    expect(invalid.cards['task-1'].ask?.color).toBeUndefined()
+    const valid = parseStoredFeishuConfig(ask({ tag: '巡检', color: 'wathet' }))
+    expect(valid.cards['task-1'].ask?.tag).toBe('巡检')
+    expect(valid.cards['task-1'].ask?.color).toBe('wathet')
   })
 
   it('sanitizes oversized options, malformed cards and non-finite numbers', () => {

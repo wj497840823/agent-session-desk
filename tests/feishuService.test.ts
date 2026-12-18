@@ -442,6 +442,34 @@ describe('FeishuService core', () => {
     expect(ctx.transport.sent).toHaveLength(1)
   })
 
+  it('sends cards with the task feishu tag and header color and preserves them in the snapshot', async () => {
+    const ctx = await connected()
+    ctx.tasks.push(makeTask({
+      pendingAsk: { ...PENDING },
+      feishuTag: '生产巡检',
+      feishuColor: 'orange'
+    }))
+    await ctx.service.reconcile()
+    expect(ctx.transport.sent).toHaveLength(1)
+    const header = ctx.transport.sent[0].card.header as {
+      title: { content: string }
+      template: string
+    }
+    expect(header.title.content).toBe('【生产巡检】选哪个')
+    expect(header.template).toBe('orange')
+    const stored = await ctx.config.read()
+    expect(stored.cards['task-1'].ask?.tag).toBe('生产巡检')
+    expect(stored.cards['task-1'].ask?.color).toBe('orange')
+    const response = await ctx.transport.action({
+      operatorOpenId: 'ou_owner',
+      messageId: 'om_1',
+      actionValue: { v: 1, taskId: 'task-1', runId: 'run-1', kind: 'choice', index: 0 }
+    })
+    const resolvedHeader = response.card?.header as { title: { content: string }; template: string }
+    expect(resolvedHeader.title.content).toBe('【生产巡检】选哪个')
+    expect(resolvedHeader.template).toBe('green')
+  })
+
   it('keeps the pending ask while disconnected and sends after reconnect', async () => {
     const ctx = await connected()
     ctx.transport.status('disconnected', 'network down')

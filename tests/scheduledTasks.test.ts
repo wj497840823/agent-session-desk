@@ -98,6 +98,70 @@ describe('ScheduledTaskService', () => {
     })).rejects.toThrow('调度')
   })
 
+  it('validates and persists feishu tag and card color for claude tasks', async () => {
+    const { project, userData, service } = await fixture()
+    const base = {
+      name: '飞书标签',
+      enabled: false,
+      projectPath: project,
+      type: 'claude' as const,
+      prompt: 'check',
+      permissionMode: 'plan' as const,
+      schedule: { kind: 'daily' as const, time: '09:00' }
+    }
+    const task = await service.create({
+      ...base,
+      feishuTag: '  生产巡检  ',
+      feishuColor: 'orange'
+    })
+    expect(task.feishuTag).toBe('生产巡检')
+    expect(task.feishuColor).toBe('orange')
+
+    const restored = new ScheduledTaskService({ userData })
+    services.push(restored)
+    await restored.initialize()
+    const loaded = restored.list().find((item) => item.id === task.id)
+    expect(loaded?.feishuTag).toBe('生产巡检')
+    expect(loaded?.feishuColor).toBe('orange')
+
+    const updated = await service.update(task.id, {
+      ...base,
+      feishuTag: '生产巡检',
+      feishuColor: 'red'
+    })
+    expect(updated.feishuTag).toBe('生产巡检')
+    expect(updated.feishuColor).toBe('red')
+    const cleared = await service.update(task.id, { ...base })
+    expect(cleared.feishuTag).toBeUndefined()
+    expect(cleared.feishuColor).toBeUndefined()
+
+    await expect(service.create({
+      ...base,
+      feishuTag: '标'.repeat(41)
+    })).rejects.toThrow('飞书标签不能超过 40 个字符')
+    await expect(service.create({
+      ...base,
+      feishuTag: 'a\nb'
+    })).rejects.toThrow('飞书标签包含非法字符')
+    await expect(service.create({
+      ...base,
+      feishuColor: 'pink' as never
+    })).rejects.toThrow('非法飞书卡片颜色')
+
+    const command = await service.create({
+      name: '命令任务',
+      enabled: false,
+      projectPath: project,
+      type: 'command',
+      command: 'echo ok',
+      schedule: { kind: 'daily', time: '09:00' },
+      feishuTag: '忽略',
+      feishuColor: 'red'
+    })
+    expect(command.feishuTag).toBeUndefined()
+    expect(command.feishuColor).toBeUndefined()
+  })
+
   it('cancels a running task and records it as cancelled', async () => {
     const { project, service } = await fixture()
     const task = await service.create({
