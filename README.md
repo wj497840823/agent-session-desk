@@ -12,7 +12,7 @@ Windows / macOS 上的 Claude Code / Hermes 会话工作台。[GitHub 仓库](ht
 
 ## 直接使用
 
-当前版本为 **3.0.0**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
+当前版本为 **3.0.1**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
 
 ```
 便携版：dist/AgentSessionDesk-<version>-portable.exe
@@ -24,6 +24,12 @@ macOS：dist/AgentSessionDesk-<version>-mac-x64.dmg
 安装包按当前用户安装，可选择安装目录，并创建开始菜单和桌面快捷方式。便携版双击即可运行，无需安装。首次运行 Windows 可能提示 SmartScreen（未签名应用），选择「更多信息 → 仍要运行」即可。
 
 macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：在 Finder 中右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Agent Session Desk.app"` 后重新启动。从 Dock/Finder 启动不会读取 `~/.zshrc` 的 PATH，找不到 Claude CLI 时建议设置 `CLAUDE_CLI_PATH` 环境变量。
+
+## 3.0.1：Hermes 旧版数据兼容修复
+
+- 读取 Hermes `state.db` 时先探测实际表结构，兼容旧版 schema 缺少 `cwd`、`title`、`started_at`、`message_count`、`role`、`timestamp` 等列的情况，避免因单列缺失导致会话列表为空或预览失败。
+- 读取时设置 SQLite `busy_timeout`，降低 Hermes 正在写入时读取失败的概率；读取失败会输出明确日志便于排查。
+- 修复定时任务收件箱测试在较慢环境（如 Windows CI）下的等待竞态，确保重试耗尽后的失败记录稳定展示。
 
 ## 3.0.0：更名、多 Agent 引擎与飞书决策
 

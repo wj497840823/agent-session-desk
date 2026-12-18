@@ -97,7 +97,7 @@ describe('ScheduledTaskService inbox', () => {
     await runToCompletion(service, task.id)
     await waitFor(() => {
       const current = service.list().find((item) => item.id === task.id)
-      return current?.retry === undefined && current?.lastRun?.attempt === 2
+      return current?.retry === undefined && current?.lastRun?.attempt === 2 && !current?.running
     })
 
     const items = service.inbox()
