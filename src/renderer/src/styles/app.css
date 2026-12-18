@@ -3206,3 +3206,35 @@
 .rail-running-tab:active {
   cursor: grabbing;
 }
+
+.feishu-settings {
+  margin-top: 14px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.feishu-settings .settings-field input:not([type="checkbox"]) {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12.5px;
+  font-family: inherit;
+}
+.feishu-qr-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel-2);
+}
+.feishu-qr-panel img {
+  align-self: center;
+  background: #fff;
+  border-radius: 6px;
+}

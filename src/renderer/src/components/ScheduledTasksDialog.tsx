@@ -215,6 +215,7 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
   const [logLoading, setLogLoading] = useState(false)
   const [usage, setUsage] = useState<UsageSummary | null>(null)
   const [usageLoading, setUsageLoading] = useState(false)
+  const [feishuRouting, setFeishuRouting] = useState(false)
 
   const load = async (): Promise<void> => {
     setLoading(true)
@@ -245,6 +246,22 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
     setError('')
     const off = window.api.onSchedulesChanged(() => { void load() })
     return off
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return undefined
+    let cancelled = false
+    const sync = (active: boolean): void => {
+      if (!cancelled) setFeishuRouting(active)
+    }
+    void window.api.getFeishuStatus()
+      .then((status) => sync(status.askRoutingActive))
+      .catch(() => sync(false))
+    const off = window.api.onFeishuStatusChanged((status) => sync(status.askRoutingActive))
+    return () => {
+      cancelled = true
+      off()
+    }
   }, [open])
 
   const projects = snapshot?.projects ?? []
@@ -802,6 +819,13 @@ export default function ScheduledTasksDialog(): React.JSX.Element | null {
                       <small>自动同意权限请求，并自动回答任务的提问；运行时不再等待人工确认。</small>
                     </span>
                   </label>
+                  {feishuRouting && (
+                    <p className="dialog-hint">
+                      {form.autoApprove
+                        ? '飞书决策已启用：提问将发往飞书等待人工回复，连续自动回答上限暂不生效。'
+                        : '飞书决策已启用：任务提问将发往飞书等待人工回复。'}
+                    </p>
+                  )}
                   {form.autoApprove && (
                     <>
                       <label className="settings-field">

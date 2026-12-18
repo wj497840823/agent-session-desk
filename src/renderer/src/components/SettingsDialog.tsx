@@ -5,6 +5,8 @@ import {
   type AppTheme,
   type ClaudeMdFileInfo,
   type ClaudeMdTemplate,
+  type FeishuQrInfo,
+  type FeishuStatus,
   type LocalApiInfo,
   type SessionClickAction,
   type TerminalPermissionMode
@@ -15,6 +17,7 @@ import { loadSnapshot } from '../lib/actions'
 import { useStore } from '../store'
 import { useDialog } from '../lib/useDialog'
 import ConfirmDialog from './ConfirmDialog'
+import QRCode from 'qrcode'
 
 const THEME_OPTIONS: Array<{ value: AppTheme; label: string }> = [
   { value: 'system', label: '跟随系统' },
@@ -84,6 +87,14 @@ export default function SettingsDialog(): React.JSX.Element | null {
   const [claudeEnvText, setClaudeEnvText] = useState('')
   const [saving, setSaving] = useState(false)
   const [localApi, setLocalApi] = useState<LocalApiInfo | null>(null)
+  const [feishuStatus, setFeishuStatus] = useState<FeishuStatus | null>(null)
+  const [feishuEnabled, setFeishuEnabled] = useState(false)
+  const [feishuAppId, setFeishuAppId] = useState('')
+  const [feishuSecret, setFeishuSecret] = useState('')
+  const [feishuBusy, setFeishuBusy] = useState(false)
+  const [feishuMessage, setFeishuMessage] = useState('')
+  const [feishuQr, setFeishuQr] = useState<FeishuQrInfo | null>(null)
+  const [feishuQrImage, setFeishuQrImage] = useState('')
   const refreshing = useStore((state) => state.refreshing)
   const dialogRef = useDialog(open, () => closeSettings())
   const openClaudeMdEditor = useStore((state) => state.openClaudeMdEditor)
@@ -184,6 +195,59 @@ export default function SettingsDialog(): React.JSX.Element | null {
   }, [open, snapshot?.settings.localApiEnabled])
 
   useEffect(() => {
+    if (!open) return undefined
+    let cancelled = false
+    void window.api.getFeishuStatus().then((status) => {
+      if (cancelled) return
+      setFeishuStatus(status)
+      setFeishuEnabled(status.enabled)
+      setFeishuAppId(status.appId)
+      setFeishuSecret('')
+      setFeishuMessage('')
+      setFeishuQr(null)
+    }).catch(() => {
+      if (!cancelled) setFeishuStatus(null)
+    })
+    const offStatus = window.api.onFeishuStatusChanged((status) => {
+      setFeishuStatus(status)
+    })
+    const offQr = window.api.onFeishuQrChanged((info) => {
+      setFeishuQr(info)
+      if (info.state === 'success' || info.state === 'error') {
+        setFeishuMessage(info.message ?? (info.state === 'success' ? '应用已创建并连接' : '创建飞书应用失败'))
+      }
+      if (info.state === 'success') {
+        void window.api.getFeishuStatus().then((status) => {
+          setFeishuStatus(status)
+          setFeishuEnabled(status.enabled)
+          setFeishuAppId(status.appId)
+          setFeishuSecret('')
+        }).catch(() => undefined)
+      }
+    })
+    return () => {
+      cancelled = true
+      offStatus()
+      offQr()
+    }
+  }, [open])
+
+  useEffect(() => {
+    const url = feishuQr?.state === 'waiting' ? feishuQr.url : ''
+    if (!url) {
+      setFeishuQrImage('')
+      return undefined
+    }
+    let cancelled = false
+    void QRCode.toDataURL(url, { width: 220, margin: 1 }).then((dataUrl) => {
+      if (!cancelled) setFeishuQrImage(dataUrl)
+    }).catch(() => {
+      if (!cancelled) setFeishuQrImage('')
+    })
+    return () => { cancelled = true }
+  }, [feishuQr?.state, feishuQr?.url])
+
+  useEffect(() => {
     if (!open) return
     if (claudeMdManagerWasOpen.current && !templateManagerOpen) {
       const id = ++claudeMdTemplateLoadId.current
@@ -248,6 +312,67 @@ export default function SettingsDialog(): React.JSX.Element | null {
     }
   }
 
+  const saveFeishu = async (): Promise<void> => {
+    setFeishuBusy(true)
+    setFeishuMessage('')
+    try {
+      const status = await window.api.updateFeishuConfig({
+        enabled: feishuEnabled,
+        appId: feishuAppId.trim(),
+        ...(feishuSecret ? { appSecret: feishuSecret } : {})
+      })
+      setFeishuStatus(status)
+      setFeishuSecret('')
+      setFeishuMessage(status.configured ? '已保存并连接飞书' : '已保存，请填写完整的 App ID 与 App Secret')
+    } catch (error) {
+      setFeishuMessage(`保存失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setFeishuBusy(false)
+    }
+  }
+
+  const sendFeishuTest = async (): Promise<void> => {
+    setFeishuBusy(true)
+    try {
+      const result = await window.api.sendFeishuTest()
+      setFeishuMessage(result.message ?? (result.ok ? '测试卡片已发送' : '发送失败'))
+    } catch (error) {
+      setFeishuMessage(`发送失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setFeishuBusy(false)
+    }
+  }
+
+  const resetFeishuBinding = async (): Promise<void> => {
+    setFeishuBusy(true)
+    try {
+      setFeishuStatus(await window.api.resetFeishuBinding())
+      setFeishuMessage('已清除绑定，请用飞书给机器人发送一条私聊消息重新绑定')
+    } catch (error) {
+      setFeishuMessage(`重置失败：${error instanceof Error ? error.message : String(error)}`)
+    } finally {
+      setFeishuBusy(false)
+    }
+  }
+
+  const startFeishuRegister = async (): Promise<void> => {
+    setFeishuMessage('')
+    setFeishuQr({ state: 'waiting', message: '正在生成授权链接…' })
+    try {
+      setFeishuQr(await window.api.startFeishuRegister())
+    } catch (error) {
+      setFeishuQr({ state: 'error', message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  const cancelFeishuRegister = async (): Promise<void> => {
+    try {
+      setFeishuQr(await window.api.cancelFeishuRegister())
+    } catch {
+      setFeishuQr(null)
+    }
+  }
+
   const rescan = async (): Promise<void> => {
     try {
       if (await loadSnapshot(true)) showToast({ kind: 'success', message: '已重新扫描会话目录' })
@@ -262,6 +387,9 @@ export default function SettingsDialog(): React.JSX.Element | null {
   }
 
   function closeSettings(): void {
+    if (feishuQr?.state === 'waiting') {
+      void window.api.cancelFeishuRegister().catch(() => undefined)
+    }
     if (!claudeMdBusy) setSettingsOpen(false)
   }
 
@@ -443,6 +571,116 @@ export default function SettingsDialog(): React.JSX.Element | null {
             </small>
           </div>
         )}
+
+        <div className="feishu-settings">
+          <label className="settings-check">
+            <input
+              type="checkbox"
+              checked={feishuEnabled}
+              onChange={(event) => setFeishuEnabled(event.target.checked)}
+            />
+            <span>
+              <strong>启用飞书决策</strong>
+              <small>
+                开启后定时任务的提问会发到飞书，回复后自动续跑原会话；无人值守仍自动同意权限请求，但提问不再自动回答（连续自动回答上限暂不生效）。
+              </small>
+            </span>
+          </label>
+          <div className="settings-field">
+            <span>App ID</span>
+            <input
+              value={feishuAppId}
+              maxLength={100}
+              onChange={(event) => setFeishuAppId(event.target.value)}
+              placeholder="cli_…"
+            />
+            <span>App Secret</span>
+            <input
+              type="password"
+              value={feishuSecret}
+              maxLength={200}
+              onChange={(event) => setFeishuSecret(event.target.value)}
+              placeholder={feishuStatus?.hasSecret ? '已保存，留空保持不变' : '粘贴 App Secret'}
+            />
+            <div className="scheduled-path-row">
+              <button className="btn" disabled={feishuBusy} onClick={() => void saveFeishu()}>
+                {feishuBusy ? '处理中…' : '保存并连接'}
+              </button>
+              <button className="btn" disabled={feishuBusy} onClick={() => void startFeishuRegister()}>
+                扫码创建应用
+              </button>
+            </div>
+            <small className="dialog-hint" role="status" aria-live="polite">
+              {feishuStatus
+                ? `${feishuStatus.connected ? '已连接' : feishuStatus.connecting ? '连接中…' : '未连接'}${feishuStatus.ownerBound ? ` · 已绑定 ${feishuStatus.ownerOpenId?.slice(0, 10) ?? ''}…` : ' · 等待绑定'}${feishuStatus.lastError ? ` · ${feishuStatus.lastError}` : ''}`
+                : '读取飞书状态失败'}
+            </small>
+            {feishuMessage && <small className="dialog-hint">{feishuMessage}</small>}
+            <small className="dialog-hint">
+              需要飞书自建应用的机器人能力、消息与卡片权限，并以长连接接收事件和卡片回调；详细步骤见 docs/feishu-setup.md。
+            </small>
+          </div>
+          {feishuQr && (
+            <div className="feishu-qr-panel">
+              {feishuQr.state === 'waiting' && feishuQrImage && (
+                <img src={feishuQrImage} alt="飞书授权二维码" width={220} height={220} />
+              )}
+              {feishuQr.state === 'waiting' && feishuQr.url && (
+                <>
+                  <div className="scheduled-path-row">
+                    <input readOnly value={feishuQr.url} />
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(feishuQr.url!)
+                          .then(() => showToast({ kind: 'success', message: '链接已复制' }))
+                          .catch(() => showToast({ kind: 'error', message: '复制失败' }))
+                      }}
+                    >
+                      复制链接
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={() => void window.api.openFeishuUrl(feishuQr.url!).catch(() => undefined)}
+                    >
+                      在浏览器打开
+                    </button>
+                  </div>
+                  <small className="dialog-hint">
+                    用飞书扫码或打开链接确认，创建应用后会自动保存凭证并连接。
+                  </small>
+                </>
+              )}
+              <small className="dialog-hint" role="status" aria-live="polite">{feishuQr.message ?? ''}</small>
+              {feishuQr.state === 'waiting' ? (
+                <button className="btn" onClick={() => void cancelFeishuRegister()}>取消</button>
+              ) : (
+                <button className="btn" onClick={() => setFeishuQr(null)}>关闭</button>
+              )}
+            </div>
+          )}
+          <div className="scheduled-path-row">
+            <button
+              className="btn"
+              disabled={feishuBusy || !feishuStatus?.configured}
+              onClick={() => void sendFeishuTest()}
+            >
+              发送测试卡片
+            </button>
+            <button
+              className="btn"
+              disabled={feishuBusy || !feishuStatus?.ownerBound}
+              onClick={() => void resetFeishuBinding()}
+            >
+              重新绑定
+            </button>
+          </div>
+          {feishuStatus?.enabled && !feishuStatus.ownerBound && (
+            <small className="dialog-hint">
+              等待绑定：请在飞书中给机器人发送任意一条私聊消息。
+            </small>
+          )}
+        </div>
 
         <label className="settings-check">
           <input
