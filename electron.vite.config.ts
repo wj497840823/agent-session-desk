@@ -6,7 +6,7 @@ const sharedAlias = { '@shared': resolve('src/shared') }
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin({ exclude: ['@larksuiteoapi/node-sdk'] })],
     resolve: { alias: sharedAlias }
   },
   preload: {
