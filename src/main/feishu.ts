@@ -262,14 +262,15 @@ export class FeishuService {
   }
 
   async startRegister(): Promise<FeishuQrInfo> {
-    if (!this.registerApp) throw new Error('未提供飞书扫码创建接口')
+    const registerApp = this.registerApp
+    if (!registerApp) throw new Error('未提供飞书扫码创建接口')
     const previous = this.registerAbort
     this.registerAbort = null
     previous?.abort()
     const controller = new AbortController()
     this.registerAbort = controller
     this.setQr({ state: 'waiting', message: '正在生成授权链接…' })
-    void this.registerApp({
+    void Promise.resolve().then(() => registerApp({
       signal: controller.signal,
       onQrCode: (info) => {
         if (this.disposed || this.registerAbort !== controller) return
@@ -284,12 +285,18 @@ export class FeishuService {
             : '请在飞书中确认'
         this.setQr({ ...this.qr, message })
       }
-    }).then(async (result) => {
+    })).then(async (result) => {
       if (this.disposed || this.registerAbort !== controller) return
       try {
+        const appId = typeof result?.appId === 'string' ? result.appId.trim().slice(0, 100) : ''
+        const appSecret = typeof result?.appSecret === 'string' ? result.appSecret : ''
+        const ownerOpenId = typeof result?.ownerOpenId === 'string' ? result.ownerOpenId.trim() : ''
+        if (!appId || !appSecret.trim()) {
+          throw new Error('创建飞书应用失败：返回的凭证不完整')
+        }
         await this.withConfigLock(async () => {
           if (this.disposed || this.registerAbort !== controller) return
-          const encrypted = await this.config.encryptSecret(result.appSecret)
+          const encrypted = await this.config.encryptSecret(appSecret)
           if (this.disposed || this.registerAbort !== controller) return
           const previousConfig = {
             enabled: this.stored.enabled,
@@ -297,33 +304,42 @@ export class FeishuService {
             secret: this.stored.secret,
             ownerOpenId: this.stored.ownerOpenId,
             boundAt: this.stored.boundAt,
+            cards: this.stored.cards,
             plainSecret: this.secret,
             secretError: this.secretError,
             lastError: this.lastError
           }
-          this.stored.enabled = true
-          this.stored.appId = result.appId.trim().slice(0, 100)
-          this.stored.secret = encrypted
-          if (result.ownerOpenId) {
-            this.stored.ownerOpenId = result.ownerOpenId
-            this.stored.boundAt = this.now()
-          }
-          this.secretError = undefined
-          this.lastError = undefined
-          try {
-            await this.persist()
-          } catch (error) {
+          const restore = (): void => {
             this.stored.enabled = previousConfig.enabled
             this.stored.appId = previousConfig.appId
             this.stored.secret = previousConfig.secret
             this.stored.ownerOpenId = previousConfig.ownerOpenId
             this.stored.boundAt = previousConfig.boundAt
+            this.stored.cards = previousConfig.cards
             this.secret = previousConfig.plainSecret
             this.secretError = previousConfig.secretError
             this.lastError = previousConfig.lastError
+          }
+          this.stored.enabled = true
+          this.stored.appId = appId
+          this.stored.secret = encrypted
+          this.stored.ownerOpenId = ownerOpenId
+          this.stored.boundAt = ownerOpenId ? this.now() : 0
+          this.stored.cards = {}
+          this.secretError = undefined
+          this.lastError = undefined
+          try {
+            await this.persist()
+          } catch (error) {
+            restore()
             throw error
           }
-          this.secret = result.appSecret
+          if (this.disposed || this.registerAbort !== controller) {
+            restore()
+            await this.persist().catch(() => undefined)
+            return
+          }
+          this.secret = appSecret
         })
       } catch (error) {
         if (this.disposed || this.registerAbort !== controller) return
@@ -332,12 +348,20 @@ export class FeishuService {
         return
       }
       if (this.disposed || this.registerAbort !== controller) return
-      this.registerAbort = null
-      this.setQr({ state: 'success', message: '应用已创建并连接' })
       await this.applyConnection()
-      this.touch()
-      this.emitStatus()
-      void this.reconcile()
+      if (this.disposed || this.registerAbort !== controller) return
+      this.registerAbort = null
+      if (this.connected) {
+        this.setQr({ state: 'success', message: '应用已创建并连接' })
+        this.touch()
+        this.emitStatus()
+        void this.reconcile()
+      } else {
+        const reason = this.lastError?.trim() || '未知错误'
+        this.setQr({ state: 'error', message: `应用已创建，但连接失败：${reason}` })
+        this.touch()
+        this.emitStatus()
+      }
     }).catch((error: unknown) => {
       if (this.disposed || this.registerAbort !== controller) return
       this.registerAbort = null
@@ -347,11 +371,16 @@ export class FeishuService {
   }
 
   private describeRegisterError(error: unknown): string {
-    const record = error && typeof error === 'object' ? error as Record<string, unknown> : {}
-    const code = typeof record.code === 'string' ? record.code : ''
-    const description = typeof record.description === 'string'
+    const record = error && typeof error === 'object' ? error as Record<string, unknown> : null
+    const code = typeof record?.code === 'string' ? record.code.trim() : ''
+    const rawDescription = record && typeof record.description === 'string'
       ? record.description
-      : error instanceof Error ? error.message : String(error)
+      : error instanceof Error
+        ? error.message
+        : typeof error === 'string'
+          ? error
+          : ''
+    const description = rawDescription.trim()
     if (code === 'abort') return '已取消扫码'
     if (code === 'access_denied') return '你拒绝了授权'
     if (code === 'expired_token') return '授权链接已过期，请重试'
@@ -364,6 +393,7 @@ export class FeishuService {
     this.clearRetry()
     this.connectionEpoch += 1
     await this.transport.stop().catch(() => undefined)
+    await this.configQueue.catch(() => undefined)
     await this.saveQueue.catch(() => undefined)
   }
 

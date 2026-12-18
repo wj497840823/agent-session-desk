@@ -3,7 +3,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ActionResult, FeishuStatus, ScheduledTask } from '@shared/types'
-import { FeishuConfigStore, defaultFeishuConfig, type SecretCipher } from '../src/main/feishuConfig'
+import {
+  FeishuConfigStore,
+  defaultFeishuConfig,
+  type SecretCipher,
+  type StoredFeishuConfig
+} from '../src/main/feishuConfig'
 import { FeishuService } from '../src/main/feishu'
 import type {
   FeishuCardActionEvent,
@@ -33,14 +38,16 @@ class FakeTransport implements FeishuTransport {
   updated: Array<{ messageId: string; card: FeishuCard }> = []
   replies: Array<{ messageId: string; text: string }> = []
   starts = 0
+  startInputs: FeishuCredentials[] = []
   failSends = false
   failUpdates = false
   failStart = false
   nextMessageId = 1
   private uuidToMessageId = new Map<string, string>()
 
-  async start(_credentials: FeishuCredentials, handlers: FeishuTransportHandlers): Promise<void> {
+  async start(credentials: FeishuCredentials, handlers: FeishuTransportHandlers): Promise<void> {
     this.starts += 1
+    this.startInputs.push({ ...credentials })
     if (this.failStart) throw new Error('start failed')
     this.handlers = handlers
     handlers.onStatus({ state: 'connected' })
@@ -864,6 +871,31 @@ async function waitFor(check: () => boolean, timeout = 2000): Promise<void> {
 }
 
 describe('FeishuService QR registration', () => {
+  async function seedConfig(
+    ctx: Awaited<ReturnType<typeof setup>>,
+    overrides: Partial<StoredFeishuConfig> = {}
+  ): Promise<void> {
+    await ctx.config.write({
+      ...defaultFeishuConfig(),
+      enabled: true,
+      appId: 'cli_old',
+      secret: await ctx.config.encryptSecret('sec_old'),
+      ownerOpenId: 'ou_old',
+      boundAt: 123,
+      cards: {
+        'task-old': {
+          runId: 'run-old',
+          toOpenId: 'ou_old',
+          messageId: 'om_old',
+          state: 'sent',
+          sentAt: 1
+        }
+      },
+      ...overrides
+    })
+    await ctx.service.initialize()
+  }
+
   it('saves credentials and binds the owner after registration succeeds', async () => {
     const ctx = await setup()
     await ctx.service.initialize()
@@ -879,6 +911,10 @@ describe('FeishuService QR registration', () => {
     expect(status.appId).toBe('cli_new')
     expect(status.ownerOpenId).toBe('ou_boss')
     expect(status.askRoutingActive).toBe(true)
+    expect(ctx.transport.startInputs.at(-1)).toEqual({
+      appId: 'cli_new',
+      appSecret: 'sec_new'
+    })
     const stored = await ctx.config.read()
     expect(stored.secret).not.toContain('sec_new')
     expect(ctx.qr.some((item) => item.url === 'https://example.test/qr')).toBe(true)
@@ -938,5 +974,323 @@ describe('FeishuService QR registration', () => {
     const cancelled = await ctx.service.cancelRegister()
     expect(cancelled.state).toBe('cancelled')
     expect(captured.options?.signal.aborted).toBe(true)
+  })
+
+  it('clears previous owner binding and card mappings when signing up a new app without open_id', async () => {
+    const ctx = await setup()
+    await seedConfig(ctx)
+    expect(ctx.service.status().ownerBound).toBe(true)
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-new-ownerless', expireIn: 600 })
+      return { appId: 'cli_new_ownerless', appSecret: 'sec_new_ownerless' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.state === 'success' && ctx.service.status().connected)
+    const status = ctx.service.status()
+    expect(status.appId).toBe('cli_new_ownerless')
+    expect(status.ownerBound).toBe(false)
+    expect(status.ownerOpenId).toBeUndefined()
+    const stored = await ctx.config.read()
+    expect(stored.appId).toBe('cli_new_ownerless')
+    expect(stored.ownerOpenId).toBe('')
+    expect(stored.boundAt).toBe(0)
+    expect(stored.cards).toEqual({})
+    expect(stored.secret).not.toContain('sec_new_ownerless')
+    expect(ctx.transport.startInputs.at(-1)).toEqual({
+      appId: 'cli_new_ownerless',
+      appSecret: 'sec_new_ownerless'
+    })
+  })
+
+  it('rolls back memory and reports a qr error when persisting registration fails', async () => {
+    const ctx = await setup()
+    await seedConfig(ctx)
+    const before = await ctx.config.read()
+    const startsBefore = ctx.transport.starts
+    const originalWrite = ctx.config.write.bind(ctx.config)
+    let failNext = true
+    ctx.config.write = async (config) => {
+      if (failNext) {
+        failNext = false
+        throw new Error('disk full')
+      }
+      await originalWrite(config)
+    }
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-fail', expireIn: 600 })
+      return { appId: 'cli_fail', appSecret: 'sec_fail', ownerOpenId: 'ou_fail' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.state === 'error')
+    expect(ctx.qr.at(-1)?.message).toBe('disk full')
+    const status = ctx.service.status()
+    expect(status.enabled).toBe(true)
+    expect(status.appId).toBe('cli_old')
+    expect(status.ownerOpenId).toBe('ou_old')
+    expect(status.ownerBound).toBe(true)
+    expect(status.configured).toBe(true)
+    expect(status.askRoutingActive).toBe(true)
+    expect(status.connected).toBe(true)
+    expect(ctx.transport.starts).toBe(startsBefore)
+    expect(await ctx.config.read()).toEqual(before)
+    await ctx.service.updateConfig({ appId: 'cli_old' })
+    expect(ctx.transport.startInputs.at(-1)).toEqual({ appId: 'cli_old', appSecret: 'sec_old' })
+  })
+
+  it('disposes during a pending persist without committing or emitting further qr states', async () => {
+    const ctx = await setup()
+    await seedConfig(ctx)
+    const before = await ctx.config.read()
+    const originalWrite = ctx.config.write.bind(ctx.config)
+    let signalWriteStarted!: () => void
+    const writeStarted = new Promise<void>((resolve) => { signalWriteStarted = resolve })
+    let releaseWrite!: () => void
+    const gate = new Promise<void>((resolve) => { releaseWrite = resolve })
+    let writes = 0
+    let signalRollback!: () => void
+    const rollbackWritten = new Promise<void>((resolve) => { signalRollback = resolve })
+    ctx.config.write = async (config) => {
+      writes += 1
+      if (writes === 1) {
+        signalWriteStarted()
+        await gate
+      }
+      await originalWrite(config)
+      if (writes === 2) signalRollback()
+    }
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-dispose', expireIn: 600 })
+      return { appId: 'cli_disposed', appSecret: 'sec_disposed', ownerOpenId: 'ou_disposed' }
+    })
+    await ctx.service.startRegister()
+    await writeStarted
+    const qrCountAtDispose = ctx.qr.length
+    let disposedResolved = false
+    const disposePromise = ctx.service.dispose().then(() => { disposedResolved = true })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(disposedResolved).toBe(false)
+    releaseWrite()
+    await Promise.all([disposePromise, rollbackWritten])
+    expect(disposedResolved).toBe(true)
+    expect(ctx.qr.length).toBe(qrCountAtDispose)
+    expect(ctx.qr.every((item) => item.state === 'waiting')).toBe(true)
+    const stored = await ctx.config.read()
+    expect(stored).toEqual(before)
+    const status = ctx.service.status()
+    expect(status.appId).toBe('cli_old')
+    expect(status.ownerOpenId).toBe('ou_old')
+    expect(status.enabled).toBe(true)
+    expect(ctx.transport.startInputs).toEqual([{ appId: 'cli_old', appSecret: 'sec_old' }])
+  })
+
+  it('preempts an older registration and ignores its callbacks and late settlement', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    const first: { options?: FeishuRegistrationOptions; resolve?: (result: FeishuRegistrationResult) => void } = {}
+    const second: { options?: FeishuRegistrationOptions } = {}
+    let call = 0
+    ctx.setRegister((options) => {
+      call += 1
+      if (call === 1) {
+        first.options = options
+        return new Promise<FeishuRegistrationResult>((resolve) => { first.resolve = resolve })
+      }
+      if (call === 2) {
+        second.options = options
+        return new Promise<FeishuRegistrationResult>((_resolve, reject) => {
+          options.signal.addEventListener('abort', () =>
+            reject(Object.assign(new Error('aborted'), { code: 'abort' }))
+          )
+        })
+      }
+      options.onQrCode({ url: 'https://example.test/qr-final', expireIn: 600 })
+      return Promise.resolve({ appId: 'cli_final', appSecret: 'sec_final', ownerOpenId: 'ou_final' })
+    })
+    await ctx.service.startRegister()
+    await ctx.service.startRegister()
+    await ctx.service.startRegister()
+    expect(first.options?.signal.aborted).toBe(true)
+    expect(second.options?.signal.aborted).toBe(true)
+    const qrBeforeOldCallbacks = ctx.qr.length
+    first.options?.onQrCode({ url: 'https://example.test/qr-stale', expireIn: 600 })
+    first.options?.onStatus({ status: 'polling' })
+    expect(ctx.qr.length).toBe(qrBeforeOldCallbacks)
+    first.resolve?.({ appId: 'cli_stale', appSecret: 'sec_stale', ownerOpenId: 'ou_stale' })
+    await waitFor(() => ctx.qr.at(-1)?.state === 'success' && ctx.service.status().connected)
+    expect(ctx.qr.some((item) => item.url === 'https://example.test/qr-stale')).toBe(false)
+    expect(ctx.qr.some((item) => item.state === 'error')).toBe(false)
+    expect(ctx.service.status().appId).toBe('cli_final')
+    expect(ctx.service.status().ownerOpenId).toBe('ou_final')
+    expect(ctx.transport.startInputs.at(-1)).toEqual({
+      appId: 'cli_final',
+      appSecret: 'sec_final'
+    })
+    expect((await ctx.config.read()).appId).toBe('cli_final')
+  })
+
+  it('rolls back a cancelled registration that was awaiting persist', async () => {
+    const ctx = await setup()
+    await seedConfig(ctx)
+    const before = await ctx.config.read()
+    const originalWrite = ctx.config.write.bind(ctx.config)
+    let signalWriteStarted!: () => void
+    const writeStarted = new Promise<void>((resolve) => { signalWriteStarted = resolve })
+    let releaseWrite!: () => void
+    const gate = new Promise<void>((resolve) => { releaseWrite = resolve })
+    let writes = 0
+    let signalRollback!: () => void
+    const rollbackWritten = new Promise<void>((resolve) => { signalRollback = resolve })
+    ctx.config.write = async (config) => {
+      writes += 1
+      if (writes === 1) {
+        signalWriteStarted()
+        await gate
+      }
+      await originalWrite(config)
+      if (writes === 2) signalRollback()
+    }
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-cancel-persist', expireIn: 600 })
+      return { appId: 'cli_cancelled', appSecret: 'sec_cancelled', ownerOpenId: 'ou_cancelled' }
+    })
+    await ctx.service.startRegister()
+    await writeStarted
+    const cancelled = ctx.service.cancelRegister()
+    expect(cancelled.state).toBe('cancelled')
+    releaseWrite()
+    await rollbackWritten
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(ctx.qr.at(-1)?.state).toBe('cancelled')
+    expect(ctx.qr.some((item) => item.state === 'error' || item.state === 'success')).toBe(false)
+    const stored = await ctx.config.read()
+    expect(stored).toEqual(before)
+    const status = ctx.service.status()
+    expect(status.appId).toBe('cli_old')
+    expect(status.ownerOpenId).toBe('ou_old')
+    expect(status.enabled).toBe(true)
+    expect(ctx.transport.startInputs).toEqual([{ appId: 'cli_old', appSecret: 'sec_old' }])
+    await ctx.service.updateConfig({ appId: 'cli_old' })
+    expect(ctx.transport.startInputs.at(-1)).toEqual({ appId: 'cli_old', appSecret: 'sec_old' })
+  })
+
+  it('leaves existing enabled config and transport untouched when registration fails', async () => {
+    const ctx = await setup()
+    await seedConfig(ctx)
+    const before = await ctx.config.read()
+    const startsBefore = ctx.transport.starts
+    const handlersBefore = ctx.transport.handlers
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-error-existing', expireIn: 600 })
+      throw Object.assign(new Error('denied'), { code: 'access_denied', description: '用户拒绝' })
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.state === 'error')
+    expect(ctx.qr.at(-1)?.message).toContain('你拒绝了授权')
+    expect(await ctx.config.read()).toEqual(before)
+    const status = ctx.service.status()
+    expect(status.enabled).toBe(true)
+    expect(status.appId).toBe('cli_old')
+    expect(status.ownerOpenId).toBe('ou_old')
+    expect(status.connected).toBe(true)
+    expect(status.askRoutingActive).toBe(true)
+    expect(ctx.transport.starts).toBe(startsBefore)
+    expect(ctx.transport.handlers).toBe(handlersBefore)
+  })
+
+  it('maps expired tokens and unknown registration errors', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.setRegister(async () => {
+      throw Object.assign(new Error('expired'), { code: 'expired_token' })
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.state === 'error')
+    expect(ctx.qr.at(-1)?.message).toBe('授权链接已过期，请重试')
+
+    ctx.setRegister(async () => {
+      throw Object.assign(new Error('denied'), { code: 'unknown', description: '  权限不足  ' })
+    })
+    await ctx.service.startRegister()
+    await waitFor(
+      () => ctx.qr.at(-1)?.state === 'error' && ctx.qr.at(-1)?.message === '权限不足'
+    )
+    expect(ctx.qr.at(-1)?.message).toBe('权限不足')
+
+    ctx.setRegister(async () => {
+      throw Object.assign(new Error('empty'), { code: 'unknown', description: '   ' })
+    })
+    await ctx.service.startRegister()
+    await waitFor(
+      () => ctx.qr.at(-1)?.state === 'error' && ctx.qr.at(-1)?.message === '创建飞书应用失败'
+    )
+    expect(ctx.qr.at(-1)?.message).toBe('创建飞书应用失败')
+
+    ctx.setRegister(async () => {
+      throw { code: 'unknown' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(
+      () => ctx.qr.at(-1)?.state === 'error' && ctx.qr.at(-1)?.message === '创建飞书应用失败'
+    )
+    expect(ctx.qr.at(-1)?.message).toBe('创建飞书应用失败')
+    expect(ctx.qr.at(-1)?.message).not.toContain('[object Object]')
+  })
+
+  it('reports a qr error when the new app is saved but the transport cannot connect', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.transport.failStart = true
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-connect-fail', expireIn: 600 })
+      return { appId: 'cli_saved', appSecret: 'sec_saved' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.state === 'error')
+    expect(ctx.qr.at(-1)?.message).toContain('应用已创建，但连接失败')
+    expect(ctx.qr.at(-1)?.message).toContain('start failed')
+    const status = ctx.service.status()
+    expect(status.enabled).toBe(true)
+    expect(status.appId).toBe('cli_saved')
+    expect(status.configured).toBe(true)
+    expect(status.connected).toBe(false)
+    expect(status.lastError).toContain('start failed')
+    const stored = await ctx.config.read()
+    expect(stored.appId).toBe('cli_saved')
+    expect(stored.secret).not.toContain('sec_saved')
+    expect(ctx.transport.startInputs.at(-1)).toEqual({
+      appId: 'cli_saved',
+      appSecret: 'sec_saved'
+    })
+  })
+
+  it('rejects invalid registration results without touching config', async () => {
+    const ctx = await setup()
+    await ctx.service.initialize()
+    ctx.setRegister(async (options) => {
+      options.onQrCode({ url: 'https://example.test/qr-invalid', expireIn: 600 })
+      return { appId: '   ', appSecret: '   ' }
+    })
+    await ctx.service.startRegister()
+    await waitFor(() => ctx.qr.at(-1)?.state === 'error')
+    expect(ctx.qr.at(-1)?.message).toContain('创建飞书应用失败')
+    expect(ctx.service.status().enabled).toBe(false)
+    expect(ctx.transport.starts).toBe(0)
+    const stored = await ctx.config.read()
+    expect(stored.enabled).toBe(false)
+    expect(stored.appId).toBe('')
+    expect(stored.secret).toBe('')
+  })
+
+  it('throws when registerApp is not provided', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'csm-feishu-'))
+    dirs.push(dir)
+    const service = new FeishuService({
+      config: new FeishuConfigStore(dir, fakeCipher),
+      tasks: { list: () => [], answerAsk: async () => ({ ok: true }) },
+      transport: new FakeTransport()
+    })
+    services.push(service)
+    await service.initialize()
+    await expect(service.startRegister()).rejects.toThrow('未提供飞书扫码创建接口')
   })
 })
