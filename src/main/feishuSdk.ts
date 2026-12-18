@@ -10,6 +10,11 @@ import type {
   FeishuTransportHandlers
 } from './feishuTransport'
 
+const APP_ID_PATTERN = /^cli_[0-9a-fA-F]{16}$/
+const INVALID_APP_ID_MESSAGE = 'App ID 格式不正确，应为 cli_ 后跟 16 位十六进制字符'
+const RECONNECT_DELAY_MS = 15_000
+const HANDSHAKE_TIMEOUT_MS = 15_000
+
 function parseText(content: string): string {
   try {
     const parsed = JSON.parse(content) as { text?: unknown }
@@ -53,74 +58,155 @@ export function createSdkTransport(): FeishuTransport {
   let client: lark.Client | null = null
   let ws: lark.WSClient | null = null
   let handlers: FeishuTransportHandlers | null = null
+  let credentials: FeishuCredentials | null = null
+  let generation = 0
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null
 
-  const stopTransport = async (): Promise<void> => {
+  const clearReconnectTimer = (): void => {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer)
+      reconnectTimer = null
+    }
+  }
+
+  const closeCurrentWs = (): void => {
     const current = ws
     ws = null
-    client = null
     if (current) {
       try { current.close({ force: true }) } catch { /* already closed */ }
     }
   }
 
-  return {
-    async start(credentials: FeishuCredentials, nextHandlers: FeishuTransportHandlers) {
-      await stopTransport()
-      handlers = nextHandlers
-      client = new lark.Client({ appId: credentials.appId, appSecret: credentials.appSecret })
-      const dispatcher = new lark.EventDispatcher({}).register({
-        'im.message.receive_v1': async (data: any) => {
-          const message = data?.message
-          const sender = data?.sender
-          const openId = sender?.sender_id?.open_id
-          if (!message || typeof openId !== 'string' || !handlers) return
-          const incoming: FeishuIncomingMessage = {
-            chatType: typeof message.chat_type === 'string' ? message.chat_type : '',
-            senderOpenId: openId,
-            senderIsUser: sender?.sender_type === 'user',
-            messageId: typeof message.message_id === 'string' ? message.message_id : '',
-            chatId: typeof message.chat_id === 'string' ? message.chat_id : '',
-            text: typeof message.content === 'string' ? parseText(message.content) : ''
-          }
-          await handlers.onMessage(incoming)
-        },
-        'card.action.trigger': async (data: any) => {
-          if (!handlers) return {}
-          const operatorOpenId = data?.operator?.open_id
-          const messageId = data?.context?.open_message_id ?? data?.open_message_id ?? ''
-          const action = data?.action
-          if (typeof operatorOpenId !== 'string') {
-            return callbackResponse({ toast: { type: 'warning', content: '无法识别操作者' } })
-          }
-          const formValue = parseFormValue(action?.form_value)
-          const event: FeishuCardActionEvent = {
-            operatorOpenId,
-            messageId: typeof messageId === 'string' ? messageId : '',
-            actionValue: action?.value,
-            actionName: typeof action?.name === 'string' ? action.name : undefined,
-            formValue
-          }
-          const response = await handlers.onCardAction(event)
-          return callbackResponse(response)
+  const stopTransport = async (): Promise<void> => {
+    clearReconnectTimer()
+    generation++
+    handlers = null
+    credentials = null
+    closeCurrentWs()
+    client = null
+  }
+
+  const scheduleReconnect = (
+    gen: number,
+    activeCredentials: FeishuCredentials,
+    activeHandlers: FeishuTransportHandlers
+  ): void => {
+    if (gen !== generation || reconnectTimer) return
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null
+      if (gen !== generation) return
+      connect(gen, activeCredentials, activeHandlers)
+    }, RECONNECT_DELAY_MS)
+    reconnectTimer.unref?.()
+  }
+
+  const handleFailure = (
+    gen: number,
+    activeCredentials: FeishuCredentials,
+    activeHandlers: FeishuTransportHandlers,
+    error: unknown
+  ): void => {
+    if (gen !== generation) return
+    closeCurrentWs()
+    const message = error instanceof Error
+      ? error.message || '长连接错误'
+      : String(error || '长连接错误')
+    activeHandlers.onStatus({ state: 'disconnected', error: message })
+    scheduleReconnect(gen, activeCredentials, activeHandlers)
+  }
+
+  const connect = (
+    gen: number,
+    activeCredentials: FeishuCredentials,
+    activeHandlers: FeishuTransportHandlers
+  ): void => {
+    if (gen !== generation) return
+    closeCurrentWs()
+    if (!client) {
+      client = new lark.Client({
+        appId: activeCredentials.appId,
+        appSecret: activeCredentials.appSecret,
+        loggerLevel: lark.LoggerLevel.warn
+      })
+    }
+    const dispatcher = new lark.EventDispatcher({ loggerLevel: lark.LoggerLevel.warn }).register({
+      'im.message.receive_v1': async (data: any) => {
+        if (gen !== generation) return
+        const message = data?.message
+        const sender = data?.sender
+        const openId = sender?.sender_id?.open_id
+        if (!message || typeof openId !== 'string') return
+        const incoming: FeishuIncomingMessage = {
+          chatType: typeof message.chat_type === 'string' ? message.chat_type : '',
+          senderOpenId: openId,
+          senderIsUser: sender?.sender_type === 'user',
+          messageId: typeof message.message_id === 'string' ? message.message_id : '',
+          chatId: typeof message.chat_id === 'string' ? message.chat_id : '',
+          text: typeof message.content === 'string' ? parseText(message.content) : ''
         }
-      } as any)
-      ws = new lark.WSClient({
-        appId: credentials.appId,
-        appSecret: credentials.appSecret,
-        loggerLevel: lark.LoggerLevel.warn,
-        onReady: () => handlers?.onStatus({ state: 'connected' }),
-        onError: (error: Error) =>
-          handlers?.onStatus({ state: 'disconnected', error: error?.message || '长连接错误' }),
-        onReconnecting: () => handlers?.onStatus({ state: 'connecting' }),
-        onReconnected: () => handlers?.onStatus({ state: 'connected' })
-      })
-      handlers.onStatus({ state: 'connecting' })
-      void ws.start({ eventDispatcher: dispatcher }).catch((error: unknown) => {
-        handlers?.onStatus({
-          state: 'disconnected',
-          error: error instanceof Error ? error.message : String(error)
-        })
-      })
+        await activeHandlers.onMessage(incoming)
+      },
+      'card.action.trigger': async (data: any) => {
+        if (gen !== generation) return {}
+        const operatorOpenId = data?.operator?.open_id
+        const messageId = data?.context?.open_message_id ?? data?.open_message_id ?? ''
+        const action = data?.action
+        if (typeof operatorOpenId !== 'string') {
+          return callbackResponse({ toast: { type: 'warning', content: '无法识别操作者' } })
+        }
+        const formValue = parseFormValue(action?.form_value)
+        const event: FeishuCardActionEvent = {
+          operatorOpenId,
+          messageId: typeof messageId === 'string' ? messageId : '',
+          actionValue: action?.value,
+          actionName: typeof action?.name === 'string' ? action.name : undefined,
+          formValue
+        }
+        const response = await activeHandlers.onCardAction(event)
+        return callbackResponse(response)
+      }
+    } as any)
+    let nextWs: lark.WSClient | null = null
+    nextWs = new lark.WSClient({
+      appId: activeCredentials.appId,
+      appSecret: activeCredentials.appSecret,
+      loggerLevel: lark.LoggerLevel.warn,
+      handshakeTimeoutMs: HANDSHAKE_TIMEOUT_MS,
+      onReady: () => {
+        if (gen !== generation || ws !== nextWs) return
+        activeHandlers.onStatus({ state: 'connected' })
+      },
+      onError: (error: Error) => {
+        if (gen !== generation || ws !== nextWs) return
+        handleFailure(gen, activeCredentials, activeHandlers, error)
+      },
+      onReconnecting: () => {
+        if (gen !== generation || ws !== nextWs) return
+        activeHandlers.onStatus({ state: 'connecting' })
+      },
+      onReconnected: () => {
+        if (gen !== generation || ws !== nextWs) return
+        activeHandlers.onStatus({ state: 'connected' })
+      }
+    })
+    ws = nextWs
+    activeHandlers.onStatus({ state: 'connecting' })
+    void nextWs.start({ eventDispatcher: dispatcher }).catch((error: unknown) => {
+      if (gen !== generation || ws !== nextWs) return
+      handleFailure(gen, activeCredentials, activeHandlers, error)
+    })
+  }
+
+  return {
+    async start(nextCredentials: FeishuCredentials, nextHandlers: FeishuTransportHandlers) {
+      await stopTransport()
+      const gen = ++generation
+      if (!APP_ID_PATTERN.test(nextCredentials.appId)) {
+        throw new Error(INVALID_APP_ID_MESSAGE)
+      }
+      credentials = nextCredentials
+      handlers = nextHandlers
+      connect(gen, credentials, handlers)
     },
 
     async stop() {
