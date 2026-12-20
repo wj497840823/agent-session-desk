@@ -571,6 +571,8 @@ export interface ToolCall {
 export interface FileContext {
   sessionId?: string
   sessionKey?: string
+  /** 终端标签的工作目录；用于尚无会话 ID 的引擎（如新建 Hermes 对话）。 */
+  cwd?: string
 }
 
 export interface Attachment {

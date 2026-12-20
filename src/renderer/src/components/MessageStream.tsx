@@ -104,6 +104,17 @@ export default function MessageStream({
       p: ({ children }) => <p>{fileTextChildren(context, children)}</p>,
       li: ({ children }) => <li>{fileTextChildren(context, children)}</li>,
       strong: ({ children }) => <strong>{fileTextChildren(context, children)}</strong>,
+      em: ({ children }) => <em>{fileTextChildren(context, children)}</em>,
+      del: ({ children }) => <del>{fileTextChildren(context, children)}</del>,
+      blockquote: ({ children }) => <blockquote>{fileTextChildren(context, children)}</blockquote>,
+      h1: ({ children }) => <h1>{fileTextChildren(context, children)}</h1>,
+      h2: ({ children }) => <h2>{fileTextChildren(context, children)}</h2>,
+      h3: ({ children }) => <h3>{fileTextChildren(context, children)}</h3>,
+      h4: ({ children }) => <h4>{fileTextChildren(context, children)}</h4>,
+      h5: ({ children }) => <h5>{fileTextChildren(context, children)}</h5>,
+      h6: ({ children }) => <h6>{fileTextChildren(context, children)}</h6>,
+      td: ({ children }) => <td>{fileTextChildren(context, children)}</td>,
+      th: ({ children }) => <th>{fileTextChildren(context, children)}</th>,
       code: ({ children, className }) => <code className={className}>{
         !className && typeof children === 'string' && !children.includes('\n')
           ? <FileText text={children} context={context} /> : children

@@ -142,16 +142,20 @@ export class FileService {
   async paste(context: FileContext): Promise<ClipboardPaste> {
     const scope = await this.getScope(context)
     const items = await clipboard.read()
+    const fileUrls: string[] = []
+    const MAC_FILE_URL_TYPE = /^(?:public\.file-url|electron application\/osclipboard;format="?public\.file-url"?)$/i
     for (const item of items) {
-      if (!item.types.includes('text/uri-list')) continue
-      const blob = await item.getType('text/uri-list')
+      const type = item.types.find((entry) => entry === 'text/uri-list' || MAC_FILE_URL_TYPE.test(entry))
+      if (!type) continue
+      const blob = await item.getType(type)
       if (!('text' in blob) || blob.size > 1024 * 1024) throw new Error('剪贴板文件列表无效或过大')
       const uris = (await blob.text()).split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !line.startsWith('#'))
-      if (uris.length && uris.every((uri) => /^file:\/\//i.test(uri))) {
-        let paths: string[]
-        try { paths = uris.map((uri) => fileURLToPath(uri)) } catch { throw new Error('剪贴板文件路径无效') }
-        return { attachments: await this.add(context, paths) }
-      }
+      if (uris.length && uris.every((uri) => /^file:\/\//i.test(uri))) fileUrls.push(...uris)
+    }
+    if (fileUrls.length) {
+      let paths: string[]
+      try { paths = fileUrls.map((uri) => fileURLToPath(uri)) } catch { throw new Error('剪贴板文件路径无效') }
+      return { attachments: await this.add(context, paths) }
     }
     for (const item of items) {
       const type = item.types.find((type) => ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type))
@@ -202,26 +206,31 @@ export class FileService {
         else if (/^\/[a-z]\//i.test(local)) local = local[1] + ':' + local.slice(2)
         else if (/^\/(?!\/)/.test(local)) throw new Error('这是 Linux 或远程环境路径，无法作为本机 Windows 文件打开')
       }
-      const path = resolve(scope.cwd, local)
       const manifest = await this.readManifest(scope)
       const roots = [scope.cwd, this.directory(scope), this.dataRoot]
       const allowed = (target: string, candidates: string[]): boolean => candidates.some((root) => within(root, target)) ||
         manifest.some((item) => resolve(item.path).toLowerCase() === resolve(target).toLowerCase())
-      if (!allowed(path, roots)) throw new Error('文件不在当前项目或已添加的附件中')
-      let canonical: string
-      let found = await realpath(path).catch(() => null)
+      // Explicit local absolute paths may be opened anywhere; relative paths stay inside the project.
+      const canOpenAbsolute = (value: string): boolean =>
+        isAbsolute(value) && !(process.platform === 'win32' && /^[\\/]{2}/.test(value))
+      const resolvedPath = resolve(scope.cwd, local)
+      let absolute = canOpenAbsolute(local)
+      if (!absolute && !allowed(resolvedPath, roots)) throw new Error('文件不在当前项目或已添加的附件中')
+      let found = await realpath(resolvedPath).catch(() => null)
       let decodedLocal = local
       if (!found) {
         // Markdown encodes spaces and non-ASCII characters in relative URLs.
         try { decodedLocal = decodeURIComponent(local) } catch { throw new Error('文件路径编码无效') }
+        if (/[\x00-\x1f\x7f]/.test(decodedLocal)) throw new Error('文件路径含无效字符')
         const decoded = resolve(scope.cwd, decodedLocal)
-        if (!allowed(decoded, roots) || /[\x00-\x1f\x7f]/.test(decoded)) throw new Error('文件不在当前项目或已添加的附件中')
+        absolute = canOpenAbsolute(decodedLocal)
+        if (!absolute && !allowed(decoded, roots)) throw new Error('文件不在当前项目或已添加的附件中')
         found = await realpath(decoded).catch(() => null)
       }
       const bare = !/[\\/]/.test(decodedLocal)
       // Java answers frequently show only a filename or a shortened source suffix.
       // Resolve it only when a complete project scan yields one unambiguous match.
-      if (!isAbsolute(decodedLocal) && (bare || !found)) {
+      if (!absolute && (bare || !found)) {
         const indexed = await this.projectFiles.find(scope.cwd, decodedLocal)
         const candidates = new Map<string, string>()
         for (const candidate of indexed.paths) candidates.set(candidate.toLowerCase(), candidate)
@@ -233,9 +242,11 @@ export class FileService {
         if (candidates.size === 1) found = await realpath([...candidates.values()][0]).catch(() => null)
       }
       if (!found) throw new Error(`文件不存在或当前项目中未找到匹配项：${parsed.path}`)
-      canonical = found
-      const canonicalRoots = await Promise.all(roots.map((root) => realpath(root).catch(() => resolve(root))))
-      if (!allowed(canonical, canonicalRoots)) throw new Error('文件实际位置不在允许范围内')
+      const canonical = found
+      if (!absolute) {
+        const canonicalRoots = await Promise.all(roots.map((root) => realpath(root).catch(() => resolve(root))))
+        if (!allowed(canonical, canonicalRoots)) throw new Error('文件实际位置不在允许范围内')
+      }
       await stat(canonical)
       if (action === 'check') return { ok: true, path: canonical }
       if (action === 'reveal' || PROGRAM_EXTENSIONS.has(extname(canonical).toLowerCase())) {

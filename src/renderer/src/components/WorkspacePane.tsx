@@ -359,7 +359,7 @@ export default function WorkspacePane(): React.JSX.Element {
           {allTerminals.length > 0 && (
             <div
               className="workspace-terminal-views"
-              style={{ display: effectiveTab === 'record' ? 'none' : 'flex' }}
+              style={{ display: effectiveTab === 'record' || effectiveTab === '' ? 'none' : 'flex' }}
             >
               <Suspense fallback={<div className="detail-empty" role="status">正在加载对话终端…</div>}>
               {allTerminals.map((tab) => (

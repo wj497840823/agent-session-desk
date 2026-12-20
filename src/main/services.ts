@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { writeFile, stat } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import {
   dialog,
   shell,
@@ -132,12 +133,24 @@ export class AppServices {
       if (!summary.projectPath) throw new Error('会话缺少项目目录')
       return { sessionId: summary.id, cwd: summary.projectPath }
     }
-    if (!context.sessionId || !ANY_SESSION_ID_RE.test(context.sessionId)) throw new Error('非法会话标识')
-    if (active?.sessionId === context.sessionId) return active
-    const index = await this.ensureIndex()
-    const summary = index.snapshot.sessions.find((item) => item.id === context.sessionId)
-    if (!summary?.projectPath) throw new Error('会话不存在或尚未启动')
-    return { sessionId: summary.id, cwd: summary.projectPath }
+    // 新建 Hermes 会话等场景下终端标签还没有会话 ID，只能依据工作目录校验。
+    const cwd = typeof context.cwd === 'string' && context.cwd && isAbsolute(context.cwd) &&
+      !/[\x00-\x1f\x7f]/.test(context.cwd) ? context.cwd : null
+    if (context.sessionId) {
+      if (!ANY_SESSION_ID_RE.test(context.sessionId)) throw new Error('非法会话标识')
+      if (active?.sessionId === context.sessionId) return active
+      const index = await this.ensureIndex()
+      const summary = index.snapshot.sessions.find((item) => item.id === context.sessionId)
+      if (summary?.projectPath) return { sessionId: summary.id, cwd: summary.projectPath }
+      if (cwd) return { sessionId: context.sessionId, cwd }
+      throw new Error('会话不存在或尚未启动')
+    }
+    if (cwd) {
+      const hex = createHash('sha256').update(cwd.toLowerCase()).digest('hex').slice(0, 32)
+      const sessionId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+      return { sessionId, cwd }
+    }
+    throw new Error('非法会话标识')
   }
 
   private async findSession(sessionKey: string) {

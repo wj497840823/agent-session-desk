@@ -181,8 +181,8 @@
 - 终端区域基于 xterm.js + node-pty，运行真实的 Claude Code / Hermes CLI。
 - 支持的操作：
   - `Shift+Enter` 换行（发送 ESC+CR，纯 `Enter` 提交）；
-  - 选中文本自动复制（可在设置关闭），`Ctrl+V` / `Shift+Insert` 粘贴文本、文件或截图；
-  - 终端空白处右键粘贴剪贴板内容；
+  - 选中文本自动复制（可在设置关闭），`Ctrl+V` / `Shift+Insert` 粘贴文本、文件或截图（macOS 为 `Cmd+V`）；
+  - 终端空白处右键粘贴剪贴板内容（macOS 支持双指点击或 Control+点击）；
   - 头部按钮可添加文件/图片附件、粘贴文件/截图/文本、重新开始、结束对话、打开「会话操作」；
   - `Ctrl+Shift+5` 全局截图并插入当前对话；
   - 终端字号、主题与不透明度跟随设置实时更新。
@@ -447,8 +447,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 | `Ctrl+Shift+P` | 打开命令面板 |
 | `Ctrl+F` | 在当前会话记录中查找（`Enter` 下一个、`Shift+Enter` 上一个、`Esc` 关闭） |
 | `Ctrl+Shift+5` | 截图并插入当前对话附件 |
-| `Ctrl+Shift+C` | 复制终端选中文本 |
-| `Ctrl+V` / `Shift+Insert` | 粘贴文本、文件或截图到终端 |
+| `Ctrl+Shift+C` / `Cmd+C` | 复制终端选中文本 |
+| `Ctrl+V` / `Cmd+V` / `Shift+Insert` | 粘贴文本、文件或截图到终端 |
 | `Shift+Enter` | 终端内换行（不提交） |
 | `Shift+Tab` | Claude 终端内切换权限模式 |
 | `Ctrl/Cmd + Enter` | Git 面板提交已暂存内容 |

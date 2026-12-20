@@ -34,6 +34,7 @@ import { registerTerminalStopper } from '../lib/terminalControllers'
 import ConfirmDialog from './ConfirmDialog'
 import { FileLink, FileReferenceMenu, openFileReference, type FileMenuTarget } from './FileLinks'
 import { primaryButtonActivation, registerTerminalFileLinks } from '../lib/terminalFileLinks'
+import { flushSelectionBeforePaste } from '../lib/terminalClipboard'
 import { addDraftFiles, emptyDraft, loadDraft, removeDraftFiles, saveDraft } from '../lib/attachmentDraft'
 import { checkFileReference } from '../lib/fileReferenceChecks'
 import { attachmentText } from '@shared/fileReferences'
@@ -151,6 +152,7 @@ function TerminalTab({
   }>({ paste: async () => undefined, pick: async () => undefined, drop: async () => undefined,
     remove: async () => undefined, send: async () => undefined })
   const hoveredFileRef = useRef<string | null>(null)
+  const selectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const dragDepthRef = useRef(0)
   activeRef.current = active
   const themeSettingRef = useRef(themeSetting)
@@ -225,7 +227,7 @@ function TerminalTab({
     let snapshotRefreshTimer: ReturnType<typeof setTimeout> | null = null
     const pendingData: TerminalDataEvent[] = []
     const pendingExits = new Map<string, TerminalExitEvent>()
-    const context = { sessionId: session.sessionId }
+    const context = { sessionId: session.sessionId, cwd: session.cwd }
     const revealOutput = (): void => { delete container.dataset.awaitingOutput }
     const mergeAttachments = (items: Attachment[]): void => {
       if (disposed) return
@@ -302,12 +304,11 @@ function TerminalTab({
       const result = await checkFile(reference)
       return !result.ok || !result.path
     })
-    let selectionTimer: ReturnType<typeof setTimeout> | null = null
     const selectionDisposable = term.onSelectionChange(() => {
       if (!copyOnSelectRef.current) return
-      if (selectionTimer) clearTimeout(selectionTimer)
-      selectionTimer = setTimeout(() => {
-        selectionTimer = null
+      if (selectionTimerRef.current) clearTimeout(selectionTimerRef.current)
+      selectionTimerRef.current = setTimeout(() => {
+        selectionTimerRef.current = null
         if (disposed || !term.hasSelection()) return
         void navigator.clipboard.writeText(term.getSelection()).catch(() => undefined)
       }, 250)
@@ -720,7 +721,10 @@ function TerminalTab({
       if (ptyId) void window.api.stopTerminal(ptyId).catch(() => undefined)
       ptyIdRef.current = null
       dataDisposable.dispose()
-      if (selectionTimer) clearTimeout(selectionTimer)
+      if (selectionTimerRef.current) {
+        clearTimeout(selectionTimerRef.current)
+        selectionTimerRef.current = null
+      }
       selectionDisposable.dispose()
       offData()
       offExit()
@@ -1055,7 +1059,7 @@ function TerminalTab({
         <div className="attachment-history-files">
         {referencedAttachments.map((item) => <span className="attachment-chip" key={item.path}>
           {item.preview && <img src={item.preview} alt="" />}
-          <FileLink context={{ sessionId: session.sessionId }} reference={item.path}>{item.name}</FileLink>
+          <FileLink context={{ sessionId: session.sessionId, cwd: session.cwd }} reference={item.path}>{item.name}</FileLink>
           <button className="attachment-remove" title={`移除附件记录：${item.name}`} aria-label={`移除附件记录：${item.name}`}
             disabled={attaching || sending} onClick={() => void attachmentInputRef.current.remove([item.id])}><X size={13} /></button>
         </span>)}
@@ -1072,10 +1076,20 @@ function TerminalTab({
         event.preventDefault()
         void (async () => {
           const term = termRef.current
-          if (term?.hasSelection() && copyOnSelectRef.current) {
-            await navigator.clipboard.writeText(term.getSelection()).catch(() => undefined)
-            return
-          }
+          await flushSelectionBeforePaste({
+            hasSelection: () => Boolean(term?.hasSelection()),
+            selection: () => term?.getSelection() ?? '',
+            clearSelection: () => { term?.clearSelection() },
+            cancelPendingCopy: () => {
+              if (selectionTimerRef.current) {
+                window.clearTimeout(selectionTimerRef.current)
+                selectionTimerRef.current = null
+              }
+            },
+            writeClipboard: async (text) => {
+              await navigator.clipboard.writeText(text).catch(() => undefined)
+            }
+          }, copyOnSelectRef.current)
           await attachmentInputRef.current.paste()
         })()
       }} />
@@ -1110,7 +1124,7 @@ function TerminalTab({
           <span className="attachment-hint">待发送</span>
           {draft.files.map((item) => <span className="attachment-chip pending-attachment" key={item.path}>
             {item.preview && <img src={item.preview} alt="" />}
-            <FileLink context={{ sessionId: session.sessionId }} reference={item.path}>{item.name}</FileLink>
+            <FileLink context={{ sessionId: session.sessionId, cwd: session.cwd }} reference={item.path}>{item.name}</FileLink>
             <button className="attachment-remove" title={`移除待发送附件：${item.name}`} aria-label={`移除待发送附件：${item.name}`}
               disabled={attaching || sending} onClick={() => void attachmentInputRef.current.remove([item.id])}><X size={13} /></button>
           </span>)}
@@ -1138,7 +1152,7 @@ function TerminalTab({
         </div>
       </section>}
       {dragging && <div className="terminal-drop-overlay">松开以添加文件或图片</div>}
-      <FileReferenceMenu context={{ sessionId: session.sessionId }} target={fileMenu} onClose={() => setFileMenu(null)} />
+      <FileReferenceMenu context={{ sessionId: session.sessionId, cwd: session.cwd }} target={fileMenu} onClose={() => setFileMenu(null)} />
 
       {pending && (
         <ConfirmDialog

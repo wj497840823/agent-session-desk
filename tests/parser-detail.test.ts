@@ -33,6 +33,28 @@ describe('parseSessionDetail', () => {
     expect(event.calls[0].files).toEqual(['E:/项目/报告.txt'])
     expect(event.calls[0].input).not.toContain('报告.txt')
   })
+  it('collects path-like fields from any tool input before it is truncated', async () => {
+    const filePath = await fixture([{
+      type: 'assistant', uuid: 'path-tool', message: { role: 'assistant', content: [{
+        type: 'tool_use', id: 'multi-file', name: 'MultiEdit', input: {
+          content: 'x'.repeat(10000),
+          file_path: 'E:/proj/a.ts',
+          files: ['E:/proj/b.ts', 'E:/proj/a.ts'],
+          nested: { output_path: 'E:/proj/out.txt', command: 'echo E:/proj/c.ts' },
+          note: 'E:/proj/not-a-path-field.md'
+        }
+      }] }
+    }])
+    const parsed = await parseSessionDetail(filePath)
+    const event = parsed.events[0]
+    if (event.kind !== 'tools') throw new Error('expected tools')
+    expect(event.calls[0].files).toEqual([
+      'E:/proj/a.ts',
+      'E:/proj/b.ts',
+      'E:/proj/out.txt'
+    ])
+    expect(event.calls[0].input).not.toContain('a.ts')
+  })
   it('builds user, assistant and grouped tool events', async () => {
     const filePath = await fixture([
       {

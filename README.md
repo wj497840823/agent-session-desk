@@ -24,7 +24,7 @@ Windows / macOS 上的 Claude Code / Hermes 会话工作台。[GitHub 仓库](ht
 
 ## 直接使用
 
-当前版本为 **3.0.1**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
+当前版本为 **3.0.2**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
 
 ```
 便携版：dist/AgentSessionDesk-<version>-portable.exe
@@ -36,6 +36,14 @@ macOS：dist/AgentSessionDesk-<version>-mac-x64.dmg
 安装包按当前用户安装，可选择安装目录，并创建开始菜单和桌面快捷方式。便携版双击即可运行，无需安装。首次运行 Windows 可能提示 SmartScreen（未签名应用），选择「更多信息 → 仍要运行」即可。
 
 macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：在 Finder 中右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Agent Session Desk.app"` 后重新启动。从 Dock/Finder 启动不会读取 `~/.zshrc` 的 PATH，找不到 Claude CLI 时建议设置 `CLAUDE_CLI_PATH` 环境变量。
+
+## 3.0.2：修复空状态居中与文件链接
+
+- 当仅有其他引擎的标签页、当前引擎没有打开的标签页时，隐藏终端视图占位容器，修复「还没有打开的会话」空状态被挤到右半边的问题。
+- 修复会话记录里文件路径无法点击的问题：工具调用摘要/输入/结果与更多 Markdown 区域（表格、标题、斜体、引用块）中的路径现在可点击；补充识别 `.jar`、`.sha256` 等扩展名、`@` 文件引用、中文紧邻路径与全角标点。
+- 显式给出的本机绝对路径（含 `~/`）只要真实存在即可打开或定位；相对路径仍限制在项目与附件范围内，脚本文件仍只定位不运行。
+- 修复新建 Hermes 对话（尚无会话 ID）时终端内文件链接与附件操作无法校验的问题。
+- 修复终端有选区时右键只重新复制、不粘贴的问题；支持从 macOS Finder 复制的文件粘贴，并补充 macOS 快捷键与右键粘贴说明。
 
 ## 3.0.1：Hermes 旧版数据兼容修复
 
@@ -155,7 +163,7 @@ Claude Code 默认只保留 **30 天**的会话 transcript（`cleanupPeriodDays`
 
 新建对话时还可以选择 Effort：**默认** 使用模型默认级别，**max** 为当前会话追加 `--effort max`（不写入设置，也不跨会话持久化）。运行中可在 Claude 终端输入 `/effort` 切换；滑块里按 `s` 仅本会话生效，按 Enter 会保存为以后新会话的默认。
 
-应用会移除 Electron 默认菜单，避免 Ctrl+R / Ctrl+W 被应用拦截；终端聚焦时 Ctrl+K 也不会抢走焦点。Ctrl+Shift+C 复制选中文本，Ctrl+V 粘贴。
+应用会移除 Electron 默认菜单，避免 Ctrl+R / Ctrl+W 被应用拦截（macOS 保留标准菜单以支持 Cmd+C / Cmd+V / Cmd+Q）；终端聚焦时 Ctrl+K 也不会抢走焦点。Ctrl+Shift+C 复制选中文本，Ctrl+V 粘贴（macOS 使用 Cmd+C / Cmd+V）。
 
 为修复中文输入法候选窗落在终端右下角的问题，内嵌终端启动 Claude 时设置 `CLAUDE_CODE_NATIVE_CURSOR=1`，让真实终端光标跟随输入位置。Claude 默认的模拟光标会把真实光标留在状态栏右侧，仅升级 xterm 无法解决这个位置偏差。终端同时保留 `@xterm/xterm@6.1.0-beta.337` 的 IME 定位修复（#5759 / #5734），在开始组合输入前同步隐藏输入框。更新后需要重新打开应用内对话标签，让新的启动环境生效。
 

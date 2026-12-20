@@ -214,6 +214,36 @@ export function summarizeTool(name: string, input: unknown): string {
   return `${name}: ${text.slice(0, 100)}`
 }
 
+const TOOL_PATH_KEY = /^(?:file_?paths?|notebook_?path|paths?|files?|target_?file|source_?file|output_?(?:file|path)|dest(?:ination)?|directory|dir)$/i
+
+export function collectToolFiles(input: unknown): string[] {
+  const files: string[] = []
+  const seen = new Set<string>()
+  const visit = (value: unknown, pathField: boolean, depth: number): void => {
+    if (depth > 6 || files.length >= 64) return
+    if (typeof value === 'string') {
+      if (!pathField) return
+      const trimmed = value.trim()
+      if (!trimmed || trimmed.length > 4096 || /[\x00-\x1f\x7f]/.test(trimmed)) return
+      if (/^https?:\/\//i.test(trimmed) || seen.has(trimmed)) return
+      seen.add(trimmed)
+      files.push(trimmed)
+      return
+    }
+    if (Array.isArray(value)) {
+      for (const item of value.slice(0, 100)) visit(item, pathField, depth + 1)
+      return
+    }
+    if (value && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value as Record<string, unknown>).slice(0, 200)) {
+        visit(child, TOOL_PATH_KEY.test(key), depth + 1)
+      }
+    }
+  }
+  visit(input, false, 0)
+  return files
+}
+
 export function extractPersistedPath(text: string): string | undefined {
   const match = /Full output saved to:\s*(.+?)(?:\r?\n|$)/.exec(text)
   return match?.[1]?.trim() || undefined
@@ -322,9 +352,8 @@ export async function parseSessionDetail(filePath: string): Promise<ParsedDetail
         }
         if (block.input && typeof block.input === 'object') {
           const input = block.input as Record<string, unknown>
-          const files = [input.file_path, input.path, input.notebook_path]
-            .filter((path): path is string => typeof path === 'string' && Boolean(path))
-          if (files.length) call.files = [...new Set(files)]
+          const files = collectToolFiles(input)
+          if (files.length) call.files = files
           if (block.name === 'TodoWrite') {
             const todos = normalizeTodos(input.todos)
             if (todos.length) call.todos = todos

@@ -73,13 +73,13 @@ export function FileLink({ context, reference, children }: {
     return () => { cancelled = true }
   }, [context.sessionKey, context.sessionId, reference, web, revision])
   if (/^https?:\/\//i.test(reference)) return <a href={reference} title={reference}
-    onClick={(event) => { event.preventDefault(); void openFileReference(context, reference) }}>{children ?? reference}</a>
+    onClick={(event) => { event.preventDefault(); event.stopPropagation(); void openFileReference(context, reference) }}>{children ?? reference}</a>
   const resolved = checked?.source === reference ? checked.path : undefined
   if (!resolved) return <span title={checked?.source === reference ? checked.message : undefined}>{children ?? reference}</span>
   return <>
     <a className="local-file-link" href="#" title={`${resolved}\n单击打开，Shift+单击定位；右键更多操作`}
       data-file-reference={resolved}
-      onClick={(event) => { event.preventDefault(); void openFileReference(context, resolved, event.shiftKey ? 'reveal' : 'open') }}
+      onClick={(event) => { event.preventDefault(); event.stopPropagation(); void openFileReference(context, resolved, event.shiftKey ? 'reveal' : 'open') }}
       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); setMenu({ reference: resolved, x: event.clientX, y: event.clientY }) }}>
       {children ?? reference}
     </a>

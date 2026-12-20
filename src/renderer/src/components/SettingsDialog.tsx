@@ -891,7 +891,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
                           <span className="settings-option-text">
                             <strong>选中终端文本时自动复制</strong>
                             <small>
-                              用鼠标或键盘选中终端内容后自动写入剪贴板，不需要再按 Ctrl+Shift+C。
+                              用鼠标或键盘选中终端内容后自动写入剪贴板，不需要再按 Ctrl+Shift+C（macOS 为 Cmd+C）。
                             </small>
                           </span>
                         </label>
@@ -904,7 +904,7 @@ export default function SettingsDialog(): React.JSX.Element | null {
                           <span className="settings-option-text">
                             <strong>在终端中右键粘贴</strong>
                             <small>
-                              在终端空白处右键粘贴剪贴板内容；右键文件路径时仍打开文件操作菜单。
+                              在终端空白处右键粘贴剪贴板内容；macOS 上双指点击或 Control+点击同样生效，右键文件路径时仍打开文件操作菜单。
                             </small>
                           </span>
                         </label>

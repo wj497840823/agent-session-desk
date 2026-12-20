@@ -25,7 +25,34 @@ export function parseFileReference(value: string): { path: string; line?: number
   return { path }
 }
 
-const FILE_EXTENSION = /\.(?:pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|log|json|ya?ml|toml|ini|conf|properties|gradle|xml|html?|css|scss|less|js|mjs|cjs|ts|tsx|jsx|vue|svelte|py|java|kt|go|rs|c|cpp|h|cs|sql|png|jpe?g|gif|webp|bmp|svg|zip|7z|tar|gz|exe|cmd|bat|ps1|sh)(?::\d+(?:-\d+)?(?::\d+)?|#L\d+(?:C\d+)?)?$/i
+const FILE_EXTENSION = /\.(?:pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|log|json|jsonl|json5|ya?ml|toml|ini|conf|cfg|properties|gradle|kts|xml|html?|xhtml|css|scss|sass|less|js|mjs|cjs|ts|tsx|jsx|vue|svelte|py|pyi|ipynb|java|kt|groovy|scala|go|rs|c|cc|cpp|cxx|h|hh|hpp|cs|rb|php|pl|pm|dart|swift|lua|sql|proto|graphql|gql|thrift|png|jpe?g|gif|webp|bmp|svg|ico|tiff?|mp3|wav|mp4|webm|mov|zip|7z|tar|gz|tgz|bz2|xz|rar|jar|war|ear|class|dll|so|dylib|exe|cmd|bat|ps1|sh|whl|egg|db|sqlite3?|lock|env|pem|crt|p12|pfx|jks|sha(?:1|256|512)|md5|asc|sig|bin|dat|wasm|csproj|sln|fsproj|vbproj)(?::\d+(?:-\d+)?(?::\d+)?|#L\d+(?:C\d+)?)?$/i
+
+// Full-width punctuation and parentheses terminate unquoted paths.
+const ABSOLUTE_PATH = /(?:file:\/\/\/|[A-Za-z]:[\\/])[^\r\n<>"'`|，。；：！？、（）【】「」『』《》〈〉]+?\.[A-Za-z][A-Za-z\d]{0,11}(?::\d+(?:-\d+)?(?::\d+)?|#L\d+(?:C\d+)?)?(?=$|[\s),;!\]}，。；：！？、）】」』》〉]|[\u3400-\u9fff])/gu
+const GENERIC_PATH = /(?:file:\/\/\/|[A-Za-z]:[\\/]|\.{1,2}[\\/]|\/?[\p{L}\p{N}_@.-]+[\\/])[^\s<>"'`|，。；：！？、（）【】「」『』《》〈〉]+|[\p{L}\p{N}_@.+-]+\.[A-Za-z][A-Za-z\d]{0,11}(?::\d+(?:-\d+)?(?::\d+)?|#L\d+(?:C\d+)?)?/gu
+const TRAILING_PUNCTUATION = /[),;!\]}。，；：！？、）】」』》〉]+$/g
+const TRAILING_HAN = /^(.+?\.[A-Za-z][A-Za-z\d]{0,11}(?::\d+(?:-\d+)?(?::\d+)?|#L\d+(?:C\d+)?)?)[\u3400-\u9fff]+$/u
+const LEADING_HAN = /^[\u3400-\u9fff]+(?=(?:@?[A-Za-z0-9_.-]+[\\/]|[A-Za-z0-9_.-]+\.[A-Za-z]))/u
+
+function trimTrailingHan(value: string): string {
+  const match = TRAILING_HAN.exec(value)
+  return match ? match[1] : value
+}
+
+function normalizeReference(value: string, start: number): { value: string; start: number } {
+  let text = trimTrailingHan(value.replace(TRAILING_PUNCTUATION, ''))
+  const leading = LEADING_HAN.exec(text)
+  if (leading) {
+    text = text.slice(leading[0].length)
+    start += leading[0].length
+  }
+  // File mentions such as @src/app.ts should link the path, not the marker.
+  if (text.startsWith('@') && text.length > 1) {
+    text = text.slice(1)
+    start += 1
+  }
+  return { value: text, start }
+}
 
 export function findFileReferences(text: string): FileReference[] {
   const result: FileReference[] = []
@@ -41,14 +68,16 @@ export function findFileReferences(text: string): FileReference[] {
     if (FILE_EXTENSION.test(match[2])) add(match[2], match.index! + 1, match.index! + match[0].length - 1)
   }
   // An absolute prefix provides a boundary even when Windows paths contain spaces.
-  for (const match of text.matchAll(/(?:file:\/\/\/|[A-Za-z]:[\\/])[^\r\n<>"'`|，。；]+?\.[A-Za-z][A-Za-z\d]{0,11}(?::\d+(?:-\d+)?(?::\d+)?|#L\d+(?:C\d+)?)?(?=$|[\s),;!\]}，。；])/gu)) {
+  for (const match of text.matchAll(ABSOLUTE_PATH)) {
     if (FILE_EXTENSION.test(match[0])) add(match[0], match.index!, match.index! + match[0].length)
   }
-  for (const match of text.matchAll(/(?:file:\/\/\/|[A-Za-z]:[\\/]|\.{1,2}[\\/]|\/?[\p{L}\p{N}_@.-]+[\\/])[^\s<>"'`|，。；]+|[\p{L}\p{N}_@.+-]+\.[A-Za-z][A-Za-z\d]{0,11}(?::\d+(?:-\d+)?(?::\d+)?|#L\d+(?:C\d+)?)?/gu)) {
+  for (const match of text.matchAll(GENERIC_PATH)) {
     const before = text.slice(Math.max(0, match.index! - 12), match.index!)
     if (/(?:https?:\/\/|@|[\p{L}\p{N}])/u.test(before.slice(-1)) || /https?:\/$/i.test(before)) continue
-    const value = match[0].replace(/[),;!\]}。，；]+$/g, '')
-    if (FILE_EXTENSION.test(value)) add(value, match.index!, match.index! + value.length)
+    const normalized = normalizeReference(match[0], match.index!)
+    if (FILE_EXTENSION.test(normalized.value)) {
+      add(normalized.value, normalized.start, normalized.start + normalized.value.length)
+    }
   }
   return result.sort((a, b) => a.start - b.start)
 }

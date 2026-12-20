@@ -42,12 +42,13 @@ it('opens project files and reveals exact targets without requiring the Claude d
   expect(mocks.reveal).toHaveBeenCalledWith(path)
 })
 
-it('grants outside-project attachments persistently and preserves concurrent additions', async () => {
+it('opens explicit absolute files outside the project while preserving attachment grants', async () => {
   const { dir, project, userData, service, getScope } = await fixture()
   const a = join(dir, 'outside-a.txt')
   const b = join(dir, 'outside-b.txt')
   await writeFile(a, 'a'); await writeFile(b, 'b')
-  expect((await service.action({ sessionId: SID }, a, 'open')).ok).toBe(false)
+  expect(await service.action({ sessionId: SID }, a, 'open')).toMatchObject({ ok: true })
+  expect(mocks.open).toHaveBeenCalledWith(a)
   await Promise.all([service.add({ sessionId: SID }, [a]), service.add({ sessionId: SID }, [b])])
   const restored = new FileService(userData, join(dir, 'claude'), getScope, () => null)
   expect(await restored.list({ sessionId: SID })).toHaveLength(2)
@@ -56,6 +57,24 @@ it('grants outside-project attachments persistently and preserves concurrent add
   const traversal = join(project, '..', 'unapproved.txt')
   await writeFile(traversal, 'private')
   expect((await restored.action({ sessionId: SID }, '../unapproved.txt', 'open')).ok).toBe(false)
+})
+
+it('keeps explicit scripts reveal-only, missing absolute files rejected and traversal contained', async () => {
+  const { dir, project, service } = await fixture()
+  const outside = join(dir, 'outside')
+  await mkdir(outside)
+  const script = join(outside, 'run.cmd')
+  await writeFile(script, '@echo off')
+  expect(await service.action({ sessionId: SID }, script, 'check')).toMatchObject({ ok: true, path: script })
+  expect(await service.action({ sessionId: SID }, script, 'open')).toMatchObject({ ok: true, path: script })
+  expect(mocks.reveal).toHaveBeenCalledWith(script)
+  expect(mocks.open).not.toHaveBeenCalled()
+  expect(await service.action({ sessionId: SID }, join(outside, 'missing.txt'), 'open')).toMatchObject({
+    ok: false, message: expect.stringContaining('不存在')
+  })
+  const traversal = join(project, '..', 'unapproved-absolute.txt')
+  await writeFile(traversal, 'private')
+  expect((await service.action({ sessionId: SID }, '../unapproved-absolute.txt', 'open')).ok).toBe(false)
 })
 
 it('rejects symlink escapes, missing files and invalid attachment batches', async () => {
@@ -109,6 +128,21 @@ it('pastes native copied files before image previews and deduplicates references
   expect(mocks.text).not.toHaveBeenCalled()
   expect((await service.paste({ sessionId: SID })).attachments.map((item) => item.id)).toEqual(result.attachments.map((item) => item.id))
   expect(await service.list({ sessionId: SID })).toHaveLength(2)
+})
+
+it('pastes macOS Finder file items exposed through public.file-url', async () => {
+  const { project, service } = await fixture()
+  const first = join(project, '第一 份.txt')
+  const second = join(project, 'second.txt')
+  await writeFile(first, 'one')
+  await writeFile(second, 'two')
+  const rawType = 'electron application/osclipboard;format="public.file-url"'
+  mocks.read.mockResolvedValue([
+    { types: [rawType], getType: async () => new Blob([pathToFileURL(first).href]) },
+    { types: ['public.file-url'], getType: async () => new Blob([pathToFileURL(second).href]) }
+  ])
+  const result = await service.paste({ sessionId: SID })
+  expect(result.attachments.map((item) => item.path)).toEqual([first, second])
 })
 
 it('removes visible references durably while preserving source files and historical links', async () => {
