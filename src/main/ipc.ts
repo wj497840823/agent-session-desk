@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain, type OpenDialogOptions } from 'electron'
+import { BrowserWindow, clipboard, dialog, ipcMain, type OpenDialogOptions } from 'electron'
 import { IPC } from '@shared/ipc'
 import type {
   AppSettings,
@@ -275,6 +275,12 @@ export function registerIpc(
   ipcMain.handle(IPC.pathOpen, (_event, target: unknown) =>
     services.openExternalPath(requireString(target, 'path'))
   )
+
+  ipcMain.handle(IPC.clipboardWrite, (_event, text: unknown) => {
+    if (typeof text !== 'string') throw new Error('非法参数：text')
+    if (text.length > 16 * 1024 * 1024) throw new Error('剪贴板内容过长')
+    clipboard.writeText(text)
+  })
 
   ipcMain.handle(IPC.folderOpen, (_event, target: unknown) =>
     services.openFolder(requireString(target, 'path'))

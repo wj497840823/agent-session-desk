@@ -34,7 +34,7 @@ import { registerTerminalStopper } from '../lib/terminalControllers'
 import ConfirmDialog from './ConfirmDialog'
 import { FileLink, FileReferenceMenu, openFileReference, type FileMenuTarget } from './FileLinks'
 import { primaryButtonActivation, registerTerminalFileLinks } from '../lib/terminalFileLinks'
-import { flushSelectionBeforePaste } from '../lib/terminalClipboard'
+import { decodeOsc52Clipboard, flushSelectionBeforePaste } from '../lib/terminalClipboard'
 import { addDraftFiles, emptyDraft, loadDraft, removeDraftFiles, saveDraft } from '../lib/attachmentDraft'
 import { checkFileReference } from '../lib/fileReferenceChecks'
 import { attachmentText } from '@shared/fileReferences'
@@ -62,6 +62,10 @@ function applyTerminalOpacity(theme: ITheme, opacity: number): ITheme {
     .toString(16)
     .padStart(2, '0')
   return { ...theme, background: `${theme.background}${alpha}` }
+}
+
+function writeClipboard(text: string): Promise<void> {
+  return window.api.writeClipboardText(text).catch(() => undefined)
 }
 
 const MODE_LABELS: Record<TerminalPermissionMode, string> = {
@@ -304,13 +308,20 @@ function TerminalTab({
       const result = await checkFile(reference)
       return !result.ok || !result.path
     })
+    // Claude Code 的“选中即复制”会通过 OSC 52 写剪贴板，并自行显示复制成功提示；
+    // xterm.js 默认丢弃该序列，这里转发给主进程 Electron clipboard，避免提示成功但剪贴板为空。
+    const osc52Clipboard = term.parser.registerOscHandler(52, (data) => {
+      const text = decodeOsc52Clipboard(data)
+      if (text !== null) void writeClipboard(text)
+      return true
+    })
     const selectionDisposable = term.onSelectionChange(() => {
       if (!copyOnSelectRef.current) return
       if (selectionTimerRef.current) clearTimeout(selectionTimerRef.current)
       selectionTimerRef.current = setTimeout(() => {
         selectionTimerRef.current = null
         if (disposed || !term.hasSelection()) return
-        void navigator.clipboard.writeText(term.getSelection()).catch(() => undefined)
+        void writeClipboard(term.getSelection())
       }, 250)
     })
     const insert = async (
@@ -482,9 +493,7 @@ function TerminalTab({
       if (event.ctrlKey && event.shiftKey && key === 'c') {
         if (term.hasSelection()) {
           event.preventDefault()
-          void navigator.clipboard
-            .writeText(term.getSelection())
-            .catch(() => undefined)
+          void writeClipboard(term.getSelection())
           return false
         }
       }
@@ -734,6 +743,7 @@ function TerminalTab({
       firstFrame.dispose()
       fileLinks.dispose()
       nativeFileLinks.dispose()
+      osc52Clipboard.dispose()
       container.removeEventListener('paste', onPaste, true)
       container.removeEventListener('mousemove', revealScrollbar)
       window.removeEventListener('csm:attachments-added', onAttachmentsAdded)
@@ -1086,9 +1096,7 @@ function TerminalTab({
                 selectionTimerRef.current = null
               }
             },
-            writeClipboard: async (text) => {
-              await navigator.clipboard.writeText(text).catch(() => undefined)
-            }
+            writeClipboard
           }, copyOnSelectRef.current)
           await attachmentInputRef.current.paste()
         })()

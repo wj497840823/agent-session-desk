@@ -16,6 +16,7 @@ export const IPC = {
   projectTerminalOpen: 'project:terminal-open',
   projectSessionsDelete: 'project:sessions-delete',
   pathOpen: 'path:open',
+  clipboardWrite: 'clipboard:write',
   folderOpen: 'folder:open',
   folderPick: 'folder:pick',
   attachmentsPick: 'attachments:pick',
