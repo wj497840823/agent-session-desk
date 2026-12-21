@@ -1,6 +1,6 @@
 # Agent Session Desk
 
-Windows / macOS 上的 Claude Code / Hermes 会话工作台。[GitHub 仓库](https://github.com/wj497840823/claude-session-desk) · [下载 Releases](https://github.com/wj497840823/claude-session-desk/releases)。应用显示名称为 **Agent Session Desk**，中文界面副标题为“智能体会话工作台”。
+Windows / macOS 上的 Claude Code / Hermes 会话工作台。[GitHub 仓库](https://github.com/wj497840823/agent-session-desk) · [下载 Releases](https://github.com/wj497840823/agent-session-desk/releases)。应用显示名称为 **Agent Session Desk**，中文界面副标题为“智能体会话工作台”。
 
 一个桌面应用，用来浏览、搜索和管理本机 Claude Code 的历史会话，并可以直接在应用内与 Claude 对话，或一键在新终端中 `claude --resume` 回到原会话。
 
@@ -24,7 +24,7 @@ Windows / macOS 上的 Claude Code / Hermes 会话工作台。[GitHub 仓库](ht
 
 ## 直接使用
 
-当前版本为 **3.0.2**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
+当前版本为 **3.0.2**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/agent-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
 
 ```
 便携版：dist/AgentSessionDesk-<version>-portable.exe

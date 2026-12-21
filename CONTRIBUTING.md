@@ -1,6 +1,6 @@
 # 参与开发
 
-推荐仓库名：`claude-session-desk`。应用界面名称为“Claude 会话管理器”。
+推荐仓库名：`agent-session-desk`。应用界面名称为“Agent Session Desk”。
 
 ## 本地开发
 

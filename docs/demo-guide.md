@@ -29,7 +29,7 @@
 
 ### 1.1 安装与首次启动
 
-- Windows x64 可从 [Releases 页面](https://github.com/wj497840823/claude-session-desk/releases) 下载 `AgentSessionDesk-3.0.0-setup.exe` 或 `AgentSessionDesk-3.0.0-portable.exe`（3.0.1 仅附带 macOS 构建，Windows 可沿用 3.0.0 安装包）。
+- Windows x64 可从 [Releases 页面](https://github.com/wj497840823/agent-session-desk/releases) 下载 `AgentSessionDesk-3.0.0-setup.exe` 或 `AgentSessionDesk-3.0.0-portable.exe`（3.0.1 仅附带 macOS 构建，Windows 可沿用 3.0.0 安装包）。
 - 安装包按当前用户安装，可选择安装目录，并创建开始菜单和桌面快捷方式；便携版双击即可运行。
 - 3.0.0 起应用更名为 **Agent Session Desk**。首次启动时如果检测到旧的 `claude-session-manager` 用户数据目录，会自动把收藏、设置与终端配置迁移到新的 `agent-session-desk` 目录。
 - 使用前需要本机已安装 Claude Code CLI（`claude --version` 可运行）；使用 Hermes 引擎时还需要安装 Hermes Agent CLI（`hermes --version` 可运行）。

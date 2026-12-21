@@ -1,8 +1,8 @@
 # 首次开源与 GitHub 发布
 
-项目名称：**Claude Session Desk**；仓库名：**claude-session-desk**；中文介绍：**面向 Windows 的 Claude Code 会话工作台，支持项目导航、会话管理、内嵌对话与文件附件。**
+项目名称：**Agent Session Desk**；仓库名：**agent-session-desk**；中文介绍：**面向 Windows 的 Claude Code 会话工作台，支持项目导航、会话管理、内嵌对话与文件附件。**
 
-项目仓库：[wj497840823/claude-session-desk](https://github.com/wj497840823/claude-session-desk)。以下流程也可用于自己的 fork；先检查当前分支、提交和远程地址，跳过已完成的初始化步骤。
+项目仓库：[wj497840823/agent-session-desk](https://github.com/wj497840823/agent-session-desk)。以下流程也可用于自己的 fork；先检查当前分支、提交和远程地址，跳过已完成的初始化步骤。
 
 本指南说明源码上传和二进制发布流程。仓库所有者由你登录的 GitHub 账号决定。
 
@@ -69,16 +69,16 @@ git commit -m "Initial open-source release"
 网页登录确认是你要使用的账号后执行：
 
 ```powershell
-gh repo create claude-session-desk --public --source . --remote origin --push
+gh repo create agent-session-desk --public --source . --remote origin --push
 gh repo view --web
 ```
 
 此命令会真正创建 Public 仓库并推送当前分支，执行前先复查暂存区和首次提交。如果账号下已存在同名仓库，先确认目标；不要用强制推送覆盖已有内容。[本地项目首次上传说明](https://docs.github.com/en/migrations/importing-source-code/using-the-command-line-to-import-source-code/adding-locally-hosted-code-to-github)。
 
-也可以从 [GitHub 新建仓库](https://github.com/new) 创建 `claude-session-desk`，选择 Public，不勾选自动生成 README、许可证和 gitignore。然后在项目目录执行（先替换用户名）：
+也可以从 [GitHub 新建仓库](https://github.com/new) 创建 `agent-session-desk`，选择 Public，不勾选自动生成 README、许可证和 gitignore。然后在项目目录执行（先替换用户名）：
 
 ```powershell
-git remote add origin https://github.com/YOUR_GITHUB_USERNAME/claude-session-desk.git
+git remote add origin https://github.com/YOUR_GITHUB_USERNAME/agent-session-desk.git
 git push -u origin main
 ```
 
