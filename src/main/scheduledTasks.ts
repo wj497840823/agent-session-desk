@@ -1995,7 +1995,37 @@ export class ScheduledTaskService {
   private kill(child: ReturnType<typeof spawn>): void {
     if (!child.pid) return
     if (process.platform === 'win32') {
-      execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => undefined)
+      // Windows 下 shell:true 会先启动 cmd.exe，再启动实际命令；taskkill /T /F
+      // 偶尔会在进程刚创建时返回失败或漏掉子进程，导致 close 迟迟不触发。
+      // 这里对仍然存活的进程做有限重试，并补一次直接 child.kill() 兜底。
+      let closed = false
+      let attempts = 0
+      let retry: ReturnType<typeof setTimeout> | null = null
+      const finish = (): void => {
+        closed = true
+        if (retry) {
+          clearTimeout(retry)
+          retry = null
+        }
+      }
+      child.once('close', finish)
+      child.once('error', finish)
+      const taskkillPath = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'taskkill.exe')
+      const attempt = (): void => {
+        if (closed || attempts >= 6) return
+        attempts += 1
+        execFile(taskkillPath, ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }, (error) => {
+          if (closed) return
+          if (error) {
+            try { child.kill() } catch { /* process may already have exited */ }
+          }
+          if (!closed && attempts < 6) {
+            retry = setTimeout(attempt, 500)
+            retry.unref?.()
+          }
+        })
+      }
+      attempt()
       return
     }
     try {
