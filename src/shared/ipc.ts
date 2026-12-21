@@ -17,6 +17,8 @@ export const IPC = {
   projectSessionsDelete: 'project:sessions-delete',
   pathOpen: 'path:open',
   clipboardWrite: 'clipboard:write',
+  appQuit: 'app:quit',
+  appCloseWindow: 'app:close-window',
   folderOpen: 'folder:open',
   folderPick: 'folder:pick',
   attachmentsPick: 'attachments:pick',

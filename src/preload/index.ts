@@ -39,6 +39,8 @@ const api: ClaudeViewApi = {
     ipcRenderer.invoke(IPC.projectSessionsDelete, projectKey),
   openExternalPath: (path) => ipcRenderer.invoke(IPC.pathOpen, path),
   writeClipboardText: (text) => ipcRenderer.invoke(IPC.clipboardWrite, text),
+  quitApp: () => ipcRenderer.send(IPC.appQuit),
+  closeWindow: () => ipcRenderer.send(IPC.appCloseWindow),
   openFolder: (path) => ipcRenderer.invoke(IPC.folderOpen, path),
   pickFolder: () => ipcRenderer.invoke(IPC.folderPick),
   startTerminal: (options) => ipcRenderer.invoke(IPC.terminalStart, options),

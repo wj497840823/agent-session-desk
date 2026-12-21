@@ -311,6 +311,9 @@ const plan = adapter.planLaunch({
     // an Alt/Meta shortcut and must not be mistaken for an interrupt.
     const escape = clean === '\x1b'
     if (phase === 'approval' && (/[\r\n]/.test(clean) || escape)) {
+      // 用户已在终端里处理了权限对话框：撤掉应用内仍在等待的审批请求，
+      // 让待处理角标、通知与收件箱立即同步清理，而不是等到 hook 超时。
+      this.approvalBroker?.cancelForPty(ptyId)
       this.applyActivity(ptyId, sessionId, 'working')
     } else if (phase === 'working' && (escape || clean.includes('\x03'))) {
       this.applyActivity(ptyId, sessionId, 'idle')

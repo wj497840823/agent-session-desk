@@ -766,6 +766,8 @@ export interface ClaudeViewApi {
   deleteProjectSessions(projectKey: string): Promise<ActionResult>
   openExternalPath(path: string): Promise<ActionResult>
   writeClipboardText(text: string): Promise<void>
+  quitApp(): void
+  closeWindow(): void
   openFolder(path: string): Promise<ActionResult>
   pickFolder(): Promise<ActionResult>
   startTerminal(options: TerminalStartOptions): Promise<TerminalStartResult>

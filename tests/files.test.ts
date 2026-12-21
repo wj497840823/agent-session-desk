@@ -210,3 +210,33 @@ it('supports native Windows and Git Bash drive paths while retaining symlink che
   expect(await service.action({ sessionId: SID }, gitPath, 'check')).toMatchObject({ ok: true, path })
   expect(await service.action({ sessionId: SID }, '/' + path.replace(/\\/g, '/'), 'check')).toMatchObject({ ok: true, path })
 })
+
+it('pastes copied folders as quoted paths instead of rejecting them', async () => {
+  const { project, service } = await fixture()
+  const folder = join(project, '需求 文件夹')
+  await mkdir(folder, { recursive: true })
+  mocks.read.mockResolvedValue([{
+    types: ['public.file-url'],
+    getType: async () => new Blob([pathToFileURL(folder).href])
+  }])
+  const folderPaste = await service.paste({ sessionId: SID })
+  expect(folderPaste.attachments).toEqual([])
+  expect(folderPaste.text).toBe(`"${folder.replace(/\\/g, '/')}" `)
+  expect(mocks.text).not.toHaveBeenCalled()
+
+  const file = join(project, '说明.txt')
+  const secondFolder = join(project, '附件目录')
+  await writeFile(file, 'text')
+  await mkdir(secondFolder)
+  mocks.read.mockResolvedValue([{
+    types: ['text/uri-list'],
+    getType: async () => new Blob([
+      '# copied items\r\n',
+      pathToFileURL(file).href + '\r\n',
+      pathToFileURL(secondFolder).href + '\r\n'
+    ])
+  }])
+  const mixed = await service.paste({ sessionId: SID })
+  expect(mixed.attachments.map((item) => item.path)).toEqual([file])
+  expect(mixed.text).toBe(`"${secondFolder.replace(/\\/g, '/')}" `)
+})

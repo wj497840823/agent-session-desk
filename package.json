@@ -1,6 +1,6 @@
 {
   "name": "claude-session-desk",
-  "version": "3.0.2",
+  "version": "3.0.3",
   "description": "Browse and resume local Claude Code sessions",
   "main": "./out/main/index.js",
   "author": "local",

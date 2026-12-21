@@ -53,11 +53,22 @@ export function terminalEnv(): Record<string, string> {
   delete env.CLAUDE_CODE_EXECPATH
   // Effort is chosen per terminal; never let a parent session pin it.
   delete env.CLAUDE_CODE_EFFORT_LEVEL
+  // 桌面应用里的内嵌终端不是 tmux/screen/SSH 会话；去掉父进程残留标记，
+  // 避免 Claude Code 把剪贴板 OSC 52 包进 tmux/screen 的 DCS 序列或跳过本机 pbcopy。
+  delete env.TMUX
+  delete env.STY
+  delete env.SSH_CONNECTION
+  delete env.SSH_TTY
   env.CLAUDE_CODE_FORCE_SESSION_PERSISTENCE = '1'
   // Claude's simulated cursor leaves the real cursor parked on the status
   // line. xterm anchors IME composition to that real cursor, so use Claude's
   // native cursor to keep the candidate window beside the input caret.
   env.CLAUDE_CODE_NATIVE_CURSOR = '1'
+  // Claude Code 2.1 的全屏渲染器会进入 alternate screen 并开启鼠标上报，
+  // 由 CLI 自己的选区网格处理拖拽，但该网格不含 scrollback，且 alt screen
+  // 在 xterm 中没有历史缓冲，导致框选对话内容时得到空行/空白。
+  // 禁用全屏渲染器后选区交回 xterm，整段历史都能正常复制。
+  env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = '1'
 
   if (process.platform === 'win32') {
     const gitBash = findGitBash()
@@ -68,6 +79,10 @@ export function terminalEnv(): Record<string, string> {
   // macOS install locations so claude and its node runtime stay reachable.
   if (process.platform === 'darwin') {
     const extra = [
+      '/usr/bin',
+      '/bin',
+      '/usr/sbin',
+      '/sbin',
       '/opt/homebrew/bin',
       '/usr/local/bin',
       join(homedir(), '.local', 'bin'),

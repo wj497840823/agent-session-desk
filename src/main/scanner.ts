@@ -1,6 +1,7 @@
 import { type Dirent } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, join, sep } from 'node:path'
 import type {
   AppSettings,
   HistoryPrompt,
@@ -21,6 +22,22 @@ export interface ScanResult {
 
 function normalizeProjectPath(path: string): string {
   return path.replace(/\//g, '\\').replace(/\\+$/g, '').toLowerCase()
+}
+
+// macOS 的 TCC 会在读取桌面/文稿/下载/图片/音乐/影片等受保护目录时弹权限框。
+// 启动扫描不应为了检查 cwd 是否存在而触碰它们，否则每次打开应用都会连环弹窗；
+// 等用户真正打开该会话/项目时再走用户触发的访问流程。
+const MAC_PROTECTED_DIRS = ['Desktop', 'Documents', 'Downloads', 'Pictures', 'Music', 'Movies', 'Library']
+
+function isMacProtectedPath(path: string): boolean {
+  if (process.platform !== 'darwin' || !path) return false
+  const home = homedir()
+  const normalized = path === '~' ? home : path.startsWith('~/') ? join(home, path.slice(2)) : path
+  for (const name of MAC_PROTECTED_DIRS) {
+    const dir = join(home, name)
+    if (normalized === dir || normalized.startsWith(`${dir}${sep}`)) return true
+  }
+  return false
 }
 
 export class Scanner {
@@ -50,6 +67,7 @@ export class Scanner {
     const cwdChecks = new Map<string, Promise<boolean>>()
     const cwdExists = (cwd: string): Promise<boolean> => {
       if (!cwd) return Promise.resolve(false)
+      if (isMacProtectedPath(cwd)) return Promise.resolve(true)
       let check = cwdChecks.get(cwd)
       if (!check) {
         check = stat(cwd).then((info) => info.isDirectory(), () => false)

@@ -5,6 +5,7 @@ import {
   Notification,
   Tray,
   globalShortcut,
+  ipcMain,
   nativeImage,
   nativeTheme,
   shell
@@ -104,8 +105,26 @@ const terminal = new TerminalService(() => mainWindow, notifyTerminalActivity)
 const systemMonitor = new SystemMonitor(() => mainWindow)
 systemMonitor.start()
 const hookRelay = new HookRelayService()
+const approvalNotifications = new Map<string, Notification>()
+function closeApprovalNotification(id: string): void {
+  const notification = approvalNotifications.get(id)
+  if (!notification) return
+  approvalNotifications.delete(id)
+  try {
+    notification.close()
+  } catch {
+    // The banner may already have been dismissed by the user.
+  }
+}
+function closeAllApprovalNotifications(): void {
+  for (const id of [...approvalNotifications.keys()]) closeApprovalNotification(id)
+}
 const approvals = new ApprovalBroker({
   onChange: (requests) => {
+    const activeIds = new Set(requests.map((request) => request.id))
+    for (const id of [...approvalNotifications.keys()]) {
+      if (!activeIds.has(id)) closeApprovalNotification(id)
+    }
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(IPC.approvalsChanged, requests)
     }
@@ -118,11 +137,21 @@ const approvals = new ApprovalBroker({
         title: `等待确认 · ${request.title}`,
         body: `${request.toolName}：${request.toolInput.replace(/\s+/g, ' ').slice(0, 120)}`
       })
+      approvalNotifications.set(request.id, notification)
+      const forget = (): void => {
+        if (approvalNotifications.get(request.id) === notification) {
+          approvalNotifications.delete(request.id)
+        }
+      }
       notification.on('click', () => {
+        forget()
+        notification.close()
         showMainWindow()
         mainWindow?.webContents.send(IPC.focusSession, request.sessionId)
         mainWindow?.webContents.send(IPC.approvalsOpen)
       })
+      notification.on('close', forget)
+      notification.on('failed', forget)
       notification.show()
     } catch {
       // Notifications are best-effort.
@@ -278,7 +307,6 @@ let watchErrorNotified = false
 let tray: Tray | null = null
 let isQuitting = false
 let quitCleanupStarted = false
-let quitReady = false
 let backgroundNoticeShown = false
 let minimizeToTray = true
 let localApi: LocalApiService | null = null
@@ -482,6 +510,22 @@ function createWindow(): void {
     mainWindow.setIcon(windowIcon)
   }
 
+  // Fallback for macOS menu shortcuts when the focused terminal/webview
+  // consumes key events: Cmd+Q must always fully quit, Cmd+W must close/hide.
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (process.platform !== 'darwin' || input.type !== 'keyDown' || input.isAutoRepeat) return
+    if (!input.meta || input.control || input.alt) return
+    const key = input.key.toLowerCase()
+    if (key === 'q') {
+      event.preventDefault()
+      isQuitting = true
+      app.quit()
+    } else if (key === 'w') {
+      event.preventDefault()
+      mainWindow?.close()
+    }
+  })
+
   const openLink = (url: string): void => {
     const external = externalWebUrl(url)
     if (external) void shell.openExternal(external).catch(() => undefined)
@@ -542,6 +586,9 @@ if (!gotSingleInstanceLock) {
       // Keep standard macOS shortcuts (Cmd+C/V/Q) available.
       Menu.setApplicationMenu(Menu.buildFromTemplate([
         { role: 'appMenu' },
+        // File 菜单提供标准的 Close Window（Command+W）；缺少它时 Cmd+W
+        // 没有任何菜单项承接，按键会被终端吞掉而不会隐藏窗口。
+        { role: 'fileMenu' },
         { role: 'editMenu' },
         { role: 'windowMenu' }
       ]))
@@ -623,29 +670,50 @@ app.on('will-quit', () => {
   globalShortcut.unregisterAll()
 })
 
-app.on('before-quit', (event) => {
-  if (quitReady) {
-    isQuitting = true
-    return
-  }
-  event.preventDefault()
-  isQuitting = true
+function runQuitCleanup(): void {
   if (quitCleanupStarted) return
   quitCleanupStarted = true
-  triggerService?.dispose()
-  approvals.dispose()
-  systemMonitor.dispose()
-  void syncLocalApi()
-  scheduledTasks.dispose()
-  terminal.dispose()
-  void hookRelay.stop().catch(() => undefined)
-  stopWatching?.()
-  stopWatching = null
-  destroyTray()
-  void feishuService.dispose().finally(() => {
-    quitReady = true
-    app.quit()
+  // Synchronous cleanup runs before Electron exits. Every step is best-effort
+  // so a failing service can never cancel or block Cmd+Q.
+  const safe = (step: () => void): void => {
+    try {
+      step()
+    } catch {
+      // Ignore cleanup failures; Electron must still be allowed to quit.
+    }
+  }
+  safe(() => triggerService?.dispose())
+  safe(() => {
+    closeAllApprovalNotifications()
+    approvals.dispose()
   })
+  safe(() => systemMonitor.dispose())
+  safe(() => scheduledTasks.dispose())
+  safe(() => terminal.dispose())
+  safe(() => {
+    stopWatching?.()
+    stopWatching = null
+  })
+  safe(() => destroyTray())
+  // Async shutdowns are fire-and-forget: never preventDefault in before-quit
+  // or the app can remain resident in the Dock after its windows are closed.
+  safe(() => { void syncLocalApi() })
+  safe(() => { void hookRelay.stop().catch(() => undefined) })
+  safe(() => { void feishuService.dispose().catch(() => undefined) })
+}
+
+app.on('before-quit', () => {
+  isQuitting = true
+  runQuitCleanup()
+})
+
+// Renderer-capture key handling fallback (xterm/Claude may consume Cmd+Q/W).
+ipcMain.on(IPC.appQuit, () => {
+  isQuitting = true
+  app.quit()
+})
+ipcMain.on(IPC.appCloseWindow, () => {
+  mainWindow?.close()
 })
 
 app.on('window-all-closed', () => {

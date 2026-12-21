@@ -86,6 +86,29 @@ export default function App(): React.JSX.Element {
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [])
 
+  // macOS 系统菜单快捷键兜底：焦点在 xterm/Claude 终端时，终端可能吞掉
+  // Cmd+Q / Cmd+W 的 keydown，这里在捕获阶段拦截并交给主进程处理。
+  useEffect(() => {
+    const isMac = /Mac/i.test(navigator.platform || navigator.userAgent)
+    if (!isMac) return undefined
+    const onWindowKeyDown = (event: KeyboardEvent): void => {
+      if (event.type !== 'keydown' || event.isComposing || event.repeat) return
+      if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      const key = event.key.toLowerCase()
+      if (key === 'q') {
+        event.preventDefault()
+        event.stopPropagation()
+        window.api.quitApp()
+      } else if (key === 'w') {
+        event.preventDefault()
+        event.stopPropagation()
+        window.api.closeWindow()
+      }
+    }
+    window.addEventListener('keydown', onWindowKeyDown, true)
+    return () => window.removeEventListener('keydown', onWindowKeyDown, true)
+  }, [])
+
   useEffect(() => {
     if (theme === 'system') {
       delete document.documentElement.dataset.theme

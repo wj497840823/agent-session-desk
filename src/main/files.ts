@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { clipboard, dialog, nativeImage, shell, type BrowserWindow } from 'electron'
 import type { ActionResult, Attachment, ClipboardPaste, FileContext } from '@shared/types'
-import { parseFileReference } from '@shared/fileReferences'
+import { attachmentText, parseFileReference } from '@shared/fileReferences'
 import { ProjectFileIndex } from './projectFileIndex'
 import { ANY_SESSION_ID_RE } from './validation'
 
@@ -155,7 +155,20 @@ export class FileService {
     if (fileUrls.length) {
       let paths: string[]
       try { paths = fileUrls.map((uri) => fileURLToPath(uri)) } catch { throw new Error('剪贴板文件路径无效') }
-      return { attachments: await this.add(context, paths) }
+      const files: string[] = []
+      const folders: string[] = []
+      for (const path of [...new Set(paths)]) {
+        const canonical = await realpath(path).catch(() => {
+          throw new Error(`文件不存在或无法访问：${basename(path)}`)
+        })
+        const info = await stat(canonical)
+        if (info.isDirectory()) folders.push(canonical)
+        else files.push(canonical)
+      }
+      const attachments = files.length ? await this.add(context, files) : []
+      // 剪贴板里的文件夹不作为附件，而是直接插入路径文本，供 Agent 按路径读取。
+      const text = folders.length ? attachmentText(folders) : undefined
+      return { attachments, ...(text ? { text } : {}) }
     }
     for (const item of items) {
       const type = item.types.find((type) => ['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(type))

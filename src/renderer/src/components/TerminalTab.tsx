@@ -64,8 +64,12 @@ function applyTerminalOpacity(theme: ITheme, opacity: number): ITheme {
   return { ...theme, background: `${theme.background}${alpha}` }
 }
 
-function writeClipboard(text: string): Promise<void> {
-  return window.api.writeClipboardText(text).catch(() => undefined)
+async function writeClipboard(text: string): Promise<void> {
+  try {
+    await window.api.writeClipboardText(text)
+  } catch {
+    await navigator.clipboard.writeText(text).catch(() => undefined)
+  }
 }
 
 const MODE_LABELS: Record<TerminalPermissionMode, string> = {
@@ -344,12 +348,19 @@ function TerminalTab({
         if (result.attachments.length) {
           mergeAttachments(result.attachments)
           if (options.stage) {
-            setDraft((previous) => addDraftFiles(previous, result.attachments))
+            setDraft((previous) => {
+              const next = addDraftFiles(previous, result.attachments)
+              if (!result.text) return next
+              return {
+                ...next,
+                text: next.text + (next.text && !/\s$/.test(next.text) ? ' ' : '') + result.text
+              }
+            })
             if (activeRef.current) requestAnimationFrame(() => draftInputRef.current?.focus())
           } else {
             // Copying a file or image inserts its reference immediately; the
             // attachment record stays removable without another confirmation.
-            term.paste(attachmentText(result.attachments.map((file) => file.path)))
+            term.paste(attachmentText(result.attachments.map((file) => file.path)) + (result.text ?? ''))
             if (activeRef.current) term.focus()
           }
         } else if (result.text) {
