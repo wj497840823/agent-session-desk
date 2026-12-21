@@ -34,7 +34,7 @@ import { registerTerminalStopper } from '../lib/terminalControllers'
 import ConfirmDialog from './ConfirmDialog'
 import { FileLink, FileReferenceMenu, openFileReference, type FileMenuTarget } from './FileLinks'
 import { primaryButtonActivation, registerTerminalFileLinks } from '../lib/terminalFileLinks'
-import { decodeOsc52Clipboard, flushSelectionBeforePaste } from '../lib/terminalClipboard'
+import { decodeOsc52Clipboard } from '../lib/terminalClipboard'
 import { addDraftFiles, emptyDraft, loadDraft, removeDraftFiles, saveDraft } from '../lib/attachmentDraft'
 import { checkFileReference } from '../lib/fileReferenceChecks'
 import { attachmentText } from '@shared/fileReferences'
@@ -161,6 +161,8 @@ function TerminalTab({
     remove: async () => undefined, send: async () => undefined })
   const hoveredFileRef = useRef<string | null>(null)
   const selectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pendingSelectionRef = useRef('')
+  const flushPendingSelectionCopyRef = useRef<() => Promise<void>>(async () => undefined)
   const dragDepthRef = useRef(0)
   activeRef.current = active
   const themeSettingRef = useRef(themeSetting)
@@ -319,13 +321,28 @@ function TerminalTab({
       if (text !== null) void writeClipboard(text)
       return true
     })
+    const flushPendingSelectionCopy = async (): Promise<void> => {
+      if (selectionTimerRef.current) {
+        window.clearTimeout(selectionTimerRef.current)
+        selectionTimerRef.current = null
+      }
+      const text = (term.hasSelection() ? term.getSelection() : '') || pendingSelectionRef.current
+      pendingSelectionRef.current = ''
+      if (copyOnSelectRef.current && text) await writeClipboard(text)
+    }
+    flushPendingSelectionCopyRef.current = flushPendingSelectionCopy
     const selectionDisposable = term.onSelectionChange(() => {
       if (!copyOnSelectRef.current) return
+      const selected = term.hasSelection() ? term.getSelection() : ''
+      if (!selected) return
+      pendingSelectionRef.current = selected
       if (selectionTimerRef.current) clearTimeout(selectionTimerRef.current)
       selectionTimerRef.current = setTimeout(() => {
         selectionTimerRef.current = null
-        if (disposed || !term.hasSelection()) return
-        void writeClipboard(term.getSelection())
+        if (disposed) return
+        const text = pendingSelectionRef.current
+        pendingSelectionRef.current = ''
+        if (text) void writeClipboard(text)
       }, 250)
     })
     const insert = async (
@@ -376,7 +393,10 @@ function TerminalTab({
       }
     }
     attachmentInputRef.current = {
-      paste: (stage = false) => insert(() => window.api.pasteClipboard(context), { notifyEmpty: true, stage }),
+      paste: async (stage = false) => {
+        await flushPendingSelectionCopy()
+        return insert(() => window.api.pasteClipboard(context), { notifyEmpty: true, stage })
+      },
       pick: () => insert(async () => ({ attachments: await window.api.pickAttachments(context) }), { stage: true }),
       drop: (files) => insert(async () => ({ attachments: await window.api.attachDroppedFiles(context, files) }), { stage: true }),
       remove: async (ids, clearDraft = false) => {
@@ -1096,19 +1116,8 @@ function TerminalTab({
         if (!rightClickPaste) return
         event.preventDefault()
         void (async () => {
-          const term = termRef.current
-          await flushSelectionBeforePaste({
-            hasSelection: () => Boolean(term?.hasSelection()),
-            selection: () => term?.getSelection() ?? '',
-            clearSelection: () => { term?.clearSelection() },
-            cancelPendingCopy: () => {
-              if (selectionTimerRef.current) {
-                window.clearTimeout(selectionTimerRef.current)
-                selectionTimerRef.current = null
-              }
-            },
-            writeClipboard
-          }, copyOnSelectRef.current)
+          await flushPendingSelectionCopyRef.current()
+          if (copyOnSelectRef.current) termRef.current?.clearSelection()
           await attachmentInputRef.current.paste()
         })()
       }} />
