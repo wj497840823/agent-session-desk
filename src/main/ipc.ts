@@ -17,6 +17,7 @@ import type { ClaudeMdService } from './claudeMd'
 import type { GitService } from './git'
 import type { ApprovalBroker } from './approvalBroker'
 import { listAdapters } from './agents'
+import { findBackgroundSession, stopBackgroundSession } from './backgroundSessions'
 import { describeHermesHome, listHermesSessions } from './hermesSessions'
 import { buildInbox } from './inbox'
 import { captureScreenshot } from './screenshot'
@@ -287,9 +288,32 @@ export function registerIpc(
   )
 
   ipcMain.handle(IPC.folderPick, () => services.pickFolder())
-  ipcMain.handle(IPC.terminalStart, (_event, options: unknown) =>
-    terminal.start(options)
-  )
+  ipcMain.handle(IPC.terminalStart, async (_event, options: unknown) => {
+    // Claude Code 把会话交接到后台（agent view / exit handoff）后，`--resume <id>`
+    // 只会打印 "That session is running in the background (xxxx)"。命中就先停掉它
+    // （对话保留），再按正常路径 resume。
+    if (options && typeof options === 'object') {
+      const value = options as Record<string, unknown>
+      const sessionId = value.sessionId
+      if (
+        typeof sessionId === 'string' &&
+        (value.engine === undefined || value.engine === 'claude') &&
+        !value.forkFromSessionId
+      ) {
+        const background = await findBackgroundSession(sessionId)
+        if (background) {
+          const stopped = await stopBackgroundSession(background.jobId)
+          if (!stopped) {
+            return {
+              ok: false,
+              message: `该会话正在后台运行（${background.jobId}），请在终端执行 claude stop ${background.jobId} 后重试`
+            }
+          }
+        }
+      }
+    }
+    return terminal.start(options)
+  })
   ipcMain.handle(IPC.terminalWrite, (_event, ptyId: unknown, data: unknown) => {
     terminal.write(requireString(ptyId, 'ptyId'), data)
   })

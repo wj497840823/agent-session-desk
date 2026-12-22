@@ -120,7 +120,9 @@ export class Scanner {
               if (
                 cached &&
                 cached.mtimeMs === fileStat.mtimeMs &&
-                cached.size === fileStat.size
+                cached.size === fileStat.size &&
+                typeof cached.meta.recordCount === 'number' &&
+                (cached.meta.continuedIn === undefined || typeof cached.meta.continuedIn === 'string')
               ) {
                 meta = cached.meta
               } else {
@@ -135,9 +137,16 @@ export class Scanner {
 
               const cwd = meta.cwd ?? ''
               const key = `${projectKey}/${meta.sessionId}`
-              sessionFiles[key] = filePath
+              // Claude Code 的后台会话（exit handoff / /background / /resume 空壳）会在
+              // projects 目录留下一棵会话树：会话被复制到新 ID 时，旧文件末尾追加
+              // continued-in 指向新会话，而新会话里装着同一段历史。旧会话仍在后台
+              // 跑时用 --resume 打开只会得到 "That session is running in the background"。
+              // 只有 /resume 之类本地命令、没有任何 user/assistant 记录的会话是空壳，
+              // 不属于真实对话，直接跳过。
+              if (meta.recordCount === 0) return null
               const customTitle = titles[meta.sessionId]
-
+              const continuedInto = meta.continuedIn ?? null
+              const superseded = Boolean(continuedInto && continuedInto !== meta.sessionId)
               const summary: SessionSummary = {
                 key,
                 id: meta.sessionId,
@@ -153,8 +162,10 @@ export class Scanner {
                 cwdExists: await cwdExists(cwd),
                 hasSidecar: sidecars.has(meta.sessionId),
                 source: 'transcript',
-                promptCount: 0
+                promptCount: 0,
+                ...(superseded ? { supersededBy: continuedInto! } : {})
               }
+              sessionFiles[key] = filePath
               return summary
             } catch {
               skippedFiles += 1
@@ -189,6 +200,28 @@ export class Scanner {
     }
 
     const historyFileExists = false
+
+    // 被 continued-in 接续走的老会话（老 ID）不单独展示：它和接续后的新会话是同一段
+    // 历史，点老 ID 只会得到 "That session is running in the background"。只在接续
+    // 目标确实存在时才隐藏，避免链断时把唯一一份记录也藏掉。
+    const byKey = new Map(sessions.map((session) => [session.key, session]))
+    const supersededKeys = new Set<string>()
+    for (const session of sessions) {
+      if (!session.supersededBy) continue
+      const targetKey = `${session.projectKey}/${session.supersededBy}`
+      if (byKey.has(targetKey)) supersededKeys.add(session.key)
+    }
+    if (supersededKeys.size > 0) {
+      for (let index = sessions.length - 1; index >= 0; index -= 1) {
+        if (supersededKeys.has(sessions[index].key)) sessions.splice(index, 1)
+      }
+      for (const key of supersededKeys) delete sessionFiles[key]
+      for (const project of projects) {
+        project.transcriptCount = sessions.filter(
+          (session) => session.projectKey === project.key && session.source === 'transcript'
+        ).length
+      }
+    }
 
     for (const project of projects) {
       project.sessionCount = project.transcriptCount + project.historyCount

@@ -533,6 +533,8 @@ export interface SessionSummary {
   hasSidecar: boolean
   source: SessionSource
   promptCount: number
+  /** Claude Code 后台接续（continued-in）指向的新会话；若该会话也存在，本会话会被隐藏。 */
+  supersededBy?: string
 }
 
 export interface Snapshot {

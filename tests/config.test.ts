@@ -25,7 +25,8 @@ const meta: SessionMeta = {
   titleSource: 'ai-title',
   createdAt: 1,
   updatedAt: 2,
-  messageCount: 3
+  messageCount: 3,
+  recordCount: 4
 }
 
 describe('ConfigStore', () => {

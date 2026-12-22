@@ -44,6 +44,8 @@ export interface RawRecord {
   origin?: { kind?: string }
   message?: { role?: string; content?: unknown; model?: string; usage?: unknown }
   aiTitle?: string
+  /** Claude Code 后台接续（continuation）指针：本会话已被复制到新会话。 */
+  continuedInSessionId?: string
 }
 
 function tokenCount(value: unknown): number {
@@ -73,6 +75,10 @@ export interface SessionMeta {
   createdAt: number
   updatedAt: number
   messageCount: number
+  /** 若本会话被 Claude Code 后台会话接续过，指向接续它的新会话 ID（以最后一条为准）。 */
+  continuedIn?: string
+  /** 会话文件里 user/assistant 记录条数；0 表示只是 /resume 之类本地命令留下的空壳。 */
+  recordCount: number
 }
 
 function timestampOf(record: RawRecord): number | null {
@@ -130,6 +136,8 @@ export async function parseSessionMeta(
   let createdAt: number | null = null
   let updatedAt: number | null = null
   let messageCount = 0
+  let recordCount = 0
+  let continuedIn: string | undefined
 
   for await (const line of readJsonlLines(filePath)) {
     const record = parseJsonLine<RawRecord>(line)
@@ -152,6 +160,14 @@ export async function parseSessionMeta(
     ) {
       aiTitle = record.aiTitle.trim()
     }
+    if (
+      record.type === 'continued-in' &&
+      typeof record.continuedInSessionId === 'string' &&
+      record.continuedInSessionId
+    ) {
+      // 同一文件可能被多次接续（每次后台交接都会追加一条），以最后一条为准。
+      continuedIn = record.continuedInSessionId
+    }
     const humanText = humanTextOf(record)
     if (humanText) {
       messageCount += 1
@@ -162,6 +178,7 @@ export async function parseSessionMeta(
     } else if (assistantTextOf(record)) {
       messageCount += 1
     }
+    if (record.type === 'user' || record.type === 'assistant') recordCount += 1
   }
 
   const fileStat = knownStat ?? await stat(filePath)
@@ -180,7 +197,9 @@ export async function parseSessionMeta(
     titleSource,
     createdAt: createdAt ?? (fileStat.birthtimeMs || fileStat.mtimeMs),
     updatedAt: updatedAt ?? fileStat.mtimeMs,
-    messageCount
+    messageCount,
+    recordCount,
+    ...(continuedIn ? { continuedIn } : {})
   }
 }
 

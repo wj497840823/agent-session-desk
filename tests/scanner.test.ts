@@ -158,4 +158,105 @@ describe('Scanner', () => {
     writeCache.mockRestore()
   })
 
+  it('hides sessions superseded by a Claude Code background continuation', async () => {
+    // Claude Code 2.1 的 exit handoff / /background 会把会话复制成新 ID，并在老文件
+    // 末尾追加 continued-in。老 ID 用 --resume 打不开（"running in the background"），
+    // 所以列表只保留接续后的新会话。
+    const root = await tempDir()
+    const configDir = await tempDir()
+    const realProject = await tempDir()
+    dirs.push(root, configDir, realProject)
+    const projectDir = join(root, 'E--demo')
+    await mkdir(projectDir, { recursive: true })
+    await writeJsonl(join(projectDir, `${SID1}.jsonl`), [
+      {
+        type: 'user',
+        uuid: 'u1',
+        timestamp: '2026-11-13T10:00:00.000Z',
+        cwd: realProject,
+        sessionId: SID1,
+        origin: { kind: 'human' },
+        message: { role: 'user', content: '后台会话前的历史' }
+      },
+      {
+        type: 'continued-in',
+        timestamp: '2026-11-13T11:00:00.000Z',
+        sessionId: SID1,
+        continuedInSessionId: SID2
+      }
+    ])
+    await writeJsonl(join(projectDir, `${SID2}.jsonl`), [
+      {
+        type: 'user',
+        uuid: 'u2',
+        timestamp: '2026-11-13T11:00:00.000Z',
+        cwd: realProject,
+        sessionId: SID2,
+        origin: { kind: 'human' },
+        message: { role: 'user', content: '后台会话继续的历史' }
+      }
+    ])
+
+    const result = await new Scanner(root, new ConfigStore(configDir)).scan()
+    expect(result.snapshot.sessions.map((session) => session.id)).toEqual([SID2])
+    expect(result.sessionFiles[`E--demo/${SID1}`]).toBeUndefined()
+    expect(result.sessionFiles[`E--demo/${SID2}`]).toBeDefined()
+    expect(result.snapshot.projects[0].sessionCount).toBe(1)
+  })
+
+  it('keeps a superseded session visible when its continuation is missing', async () => {
+    const root = await tempDir()
+    const configDir = await tempDir()
+    const realProject = await tempDir()
+    dirs.push(root, configDir, realProject)
+    const projectDir = join(root, 'E--demo')
+    await mkdir(projectDir, { recursive: true })
+    await writeJsonl(join(projectDir, `${SID1}.jsonl`), [
+      {
+        type: 'user',
+        uuid: 'u1',
+        timestamp: '2026-11-13T10:00:00.000Z',
+        cwd: realProject,
+        sessionId: SID1,
+        origin: { kind: 'human' },
+        message: { role: 'user', content: '接续目标已被清理' }
+      },
+      {
+        type: 'continued-in',
+        timestamp: '2026-11-13T11:00:00.000Z',
+        sessionId: SID1,
+        continuedInSessionId: SID2
+      }
+    ])
+
+    const result = await new Scanner(root, new ConfigStore(configDir)).scan()
+    expect(result.snapshot.sessions.map((session) => session.id)).toEqual([SID1])
+  })
+
+  it('skips local-command stub sessions with no user or assistant records', async () => {
+    const root = await tempDir()
+    const configDir = await tempDir()
+    const realProject = await tempDir()
+    dirs.push(root, configDir, realProject)
+    const projectDir = join(root, 'E--demo')
+    await mkdir(projectDir, { recursive: true })
+    await writeJsonl(join(projectDir, `${SID1}.jsonl`), [
+      { type: 'ai-title', aiTitle: '空壳会话', sessionId: SID1 }
+    ])
+    await writeJsonl(join(projectDir, `${SID2}.jsonl`), [
+      {
+        type: 'user',
+        uuid: 'u2',
+        timestamp: '2026-11-13T10:00:00.000Z',
+        cwd: realProject,
+        sessionId: SID2,
+        origin: { kind: 'human' },
+        message: { role: 'user', content: '真实会话' }
+      }
+    ])
+
+    const result = await new Scanner(root, new ConfigStore(configDir)).scan()
+    expect(result.snapshot.sessions.map((session) => session.id)).toEqual([SID2])
+  })
+
 })
