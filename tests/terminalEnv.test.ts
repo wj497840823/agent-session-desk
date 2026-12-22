@@ -18,6 +18,7 @@ describe('embedded terminal IME environment', () => {
   it('disables Claude Code alternate-screen/mouse-selection renderer so xterm handles selection', () => {
     vi.stubEnv('CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN', undefined)
     expect(terminalEnv().CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN).toBe('1')
+    expect(terminalEnv().CLAUDE_CODE_DISABLE_AGENT_VIEW).toBe('1')
   })
 
   it('keeps loopback hook traffic out of any proxy', () => {

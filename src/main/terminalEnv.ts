@@ -69,6 +69,11 @@ export function terminalEnv(): Record<string, string> {
   // 在 xterm 中没有历史缓冲，导致框选对话内容时得到空行/空白。
   // 禁用全屏渲染器后选区交回 xterm，整段历史都能正常复制。
   env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN = '1'
+  // Claude Code 2.1 的 Agent View / 后台 agent 附着视图会无视上面的变量，
+  // 强制进入 alternate screen 并开启鼠标上报，选区仍由 CLI 自己的网格处理，
+  // 导致对话回复框选为空行/空白且无法选到 scrollback。内嵌终端不需要 Agent View，
+  // 默认关闭，保持 classic renderer，选区交回 xterm。
+  env.CLAUDE_CODE_DISABLE_AGENT_VIEW = '1'
 
   if (process.platform === 'win32') {
     const gitBash = findGitBash()
