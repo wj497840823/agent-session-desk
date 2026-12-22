@@ -768,6 +768,7 @@ export interface ClaudeViewApi {
   writeClipboardText(text: string): Promise<void>
   quitApp(): void
   closeWindow(): void
+  toggleFullScreen(): void
   openFolder(path: string): Promise<ActionResult>
   pickFolder(): Promise<ActionResult>
   startTerminal(options: TerminalStartOptions): Promise<TerminalStartResult>

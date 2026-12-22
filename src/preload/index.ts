@@ -41,6 +41,7 @@ const api: ClaudeViewApi = {
   writeClipboardText: (text) => ipcRenderer.invoke(IPC.clipboardWrite, text),
   quitApp: () => ipcRenderer.send(IPC.appQuit),
   closeWindow: () => ipcRenderer.send(IPC.appCloseWindow),
+  toggleFullScreen: () => ipcRenderer.send(IPC.appToggleFullScreen),
   openFolder: (path) => ipcRenderer.invoke(IPC.folderOpen, path),
   pickFolder: () => ipcRenderer.invoke(IPC.folderPick),
   startTerminal: (options) => ipcRenderer.invoke(IPC.terminalStart, options),

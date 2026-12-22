@@ -93,8 +93,16 @@ export default function App(): React.JSX.Element {
     if (!isMac) return undefined
     const onWindowKeyDown = (event: KeyboardEvent): void => {
       if (event.type !== 'keydown' || event.isComposing || event.repeat) return
-      if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+      if (!event.metaKey || event.altKey || event.shiftKey) return
       const key = event.key.toLowerCase()
+      if (event.ctrlKey) {
+        if (key === 'f') {
+          event.preventDefault()
+          event.stopPropagation()
+          window.api.toggleFullScreen()
+        }
+        return
+      }
       if (key === 'q') {
         event.preventDefault()
         event.stopPropagation()

@@ -19,6 +19,7 @@ export const IPC = {
   clipboardWrite: 'clipboard:write',
   appQuit: 'app:quit',
   appCloseWindow: 'app:close-window',
+  appToggleFullScreen: 'app:toggle-full-screen',
   folderOpen: 'folder:open',
   folderPick: 'folder:pick',
   attachmentsPick: 'attachments:pick',

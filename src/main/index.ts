@@ -8,7 +8,10 @@ import {
   ipcMain,
   nativeImage,
   nativeTheme,
-  shell
+  screen,
+  shell,
+  type Display,
+  type Rectangle
 } from 'electron'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -483,6 +486,21 @@ async function applySettings(settings: AppSettings): Promise<void> {
   await syncLocalApi()
 }
 
+function toggleMainWindowFullScreen(): void {
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return
+  win.setFullScreen(!win.isFullScreen())
+}
+
+function fitBoundsToWorkArea(bounds: Rectangle, display: Display, minWidth = 960, minHeight = 600): Rectangle {
+  const { workArea } = display
+  const width = Math.min(Math.max(bounds.width, Math.min(minWidth, workArea.width)), workArea.width)
+  const height = Math.min(Math.max(bounds.height, Math.min(minHeight, workArea.height)), workArea.height)
+  const x = Math.min(Math.max(bounds.x, workArea.x), workArea.x + workArea.width - width)
+  const y = Math.min(Math.max(bounds.y, workArea.y), workArea.y + workArea.height - height)
+  return { x, y, width, height }
+}
+
 function createWindow(): void {
   const windowIcon = process.platform === 'win32'
     ? nativeImage.createFromPath(app.isPackaged
@@ -510,12 +528,123 @@ function createWindow(): void {
     mainWindow.setIcon(windowIcon)
   }
 
+  // macOS 多显示器：记录窗口最近所在的显示器，避免系统缩放/全屏按钮把窗口
+  // 甩回主显示器，或撑不满当前副屏。
+  let preferredDisplayId: number | null = null
+  let lastNormalBounds: Rectangle | null = null
+  let correctingDisplay = false
+  let displayCheckTimer: ReturnType<typeof setTimeout> | null = null
+  const rememberNormalDisplay = (): void => {
+    if (process.platform !== 'darwin' || !mainWindow || mainWindow.isDestroyed()) return
+    if (mainWindow.isFullScreen() || mainWindow.isMaximized() || mainWindow.isMinimized()) return
+    const win = mainWindow
+    const bounds = win.getBounds()
+    if (bounds.width < 200 || bounds.height < 150) return
+    const display = screen.getDisplayMatching(bounds)
+    const cursorDisplay = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+    if (preferredDisplayId === null || display.id === cursorDisplay.id) {
+      preferredDisplayId = display.id
+      lastNormalBounds = bounds
+    }
+  }
+  const preferredDisplay = (): Display | undefined =>
+    preferredDisplayId === null
+      ? undefined
+      : screen.getAllDisplays().find((display) => display.id === preferredDisplayId)
+  const normalBoundsOn = (display: Display): Rectangle =>
+    lastNormalBounds && screen.getDisplayMatching(lastNormalBounds).id === display.id
+      ? fitBoundsToWorkArea(lastNormalBounds, display)
+      : fitBoundsToWorkArea(
+        {
+          x: display.workArea.x + 80,
+          y: display.workArea.y + 80,
+          width: Math.min(1280, display.workArea.width - 160),
+          height: Math.min(800, display.workArea.height - 160)
+        },
+        display
+      )
+  const correctFullScreenDisplay = (): void => {
+    if (process.platform !== 'darwin' || correctingDisplay || !mainWindow || mainWindow.isDestroyed()) return
+    if (!mainWindow.isFullScreen()) return
+    const target = preferredDisplay()
+    if (!target) return
+    const current = screen.getDisplayMatching(mainWindow.getBounds())
+    if (current.id === target.id) return
+    correctingDisplay = true
+    const win = mainWindow
+    const bounds = normalBoundsOn(target)
+    const reenter = (): void => {
+      if (win.isDestroyed()) {
+        correctingDisplay = false
+        return
+      }
+      win.setBounds(bounds)
+      setTimeout(() => {
+        if (!win.isDestroyed()) win.setFullScreen(true)
+        correctingDisplay = false
+      }, 180)
+    }
+    win.once('leave-full-screen', reenter)
+    win.setFullScreen(false)
+  }
+  const correctZoomedDisplay = (): void => {
+    if (process.platform !== 'darwin' || correctingDisplay || !mainWindow || mainWindow.isDestroyed()) return
+    const win = mainWindow
+    if (win.isFullScreen() || win.isMinimized()) return
+    const target = preferredDisplay()
+    if (!target) return
+    const bounds = win.getBounds()
+    const current = screen.getDisplayMatching(bounds)
+    if (current.id === target.id) return
+    const work = current.workArea
+    const fillsCurrent = win.isMaximized() ||
+      (bounds.x === work.x && bounds.y === work.y && bounds.width === work.width && bounds.height === work.height)
+    // 仅纠正系统缩放/填充后落到错误显示器并撑满该屏的情况；普通手动拖拽/调整大小不干预。
+    if (!fillsCurrent) return
+    correctingDisplay = true
+    if (win.isMaximized()) win.unmaximize()
+    setTimeout(() => {
+      if (!win.isDestroyed()) {
+        // Fill the target display's work area like the macOS Fill/Zoom action.
+        win.setBounds(target.workArea)
+      }
+      correctingDisplay = false
+    }, 120)
+  }
+  const scheduleDisplayCheck = (): void => {
+    if (displayCheckTimer) clearTimeout(displayCheckTimer)
+    displayCheckTimer = setTimeout(() => {
+      displayCheckTimer = null
+      correctZoomedDisplay()
+    }, 160)
+  }
+  if (process.platform === 'darwin') {
+    mainWindow.on('moved', rememberNormalDisplay)
+    mainWindow.on('resized', rememberNormalDisplay)
+    mainWindow.on('show', rememberNormalDisplay)
+    mainWindow.on('moved', scheduleDisplayCheck)
+    mainWindow.on('resized', scheduleDisplayCheck)
+    mainWindow.on('will-move', rememberNormalDisplay)
+    mainWindow.on('will-resize', rememberNormalDisplay)
+    mainWindow.on('enter-full-screen', () => {
+      setTimeout(correctFullScreenDisplay, 350)
+    })
+    mainWindow.on('maximize', scheduleDisplayCheck)
+  }
+
   // Fallback for macOS menu shortcuts when the focused terminal/webview
   // consumes key events: Cmd+Q must always fully quit, Cmd+W must close/hide.
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if (process.platform !== 'darwin' || input.type !== 'keyDown' || input.isAutoRepeat) return
     if (!input.meta || input.control || input.alt) return
     const key = input.key.toLowerCase()
+    if (input.control) {
+      if (key === 'f' && !input.shift) {
+        event.preventDefault()
+        toggleMainWindowFullScreen()
+      }
+      return
+    }
     if (key === 'q') {
       event.preventDefault()
       isQuitting = true
@@ -590,6 +719,17 @@ if (!gotSingleInstanceLock) {
         // 没有任何菜单项承接，按键会被终端吞掉而不会隐藏窗口。
         { role: 'fileMenu' },
         { role: 'editMenu' },
+        {
+          label: '显示',
+          submenu: [
+            // 缺少 View/Toggle Full Screen 时 Control+Command+F 没有菜单项承接。
+            {
+              label: '切换全屏',
+              accelerator: 'Control+Command+F',
+              click: () => toggleMainWindowFullScreen()
+            }
+          ]
+        },
         { role: 'windowMenu' }
       ]))
     } else {
@@ -714,6 +854,9 @@ ipcMain.on(IPC.appQuit, () => {
 })
 ipcMain.on(IPC.appCloseWindow, () => {
   mainWindow?.close()
+})
+ipcMain.on(IPC.appToggleFullScreen, () => {
+  toggleMainWindowFullScreen()
 })
 
 app.on('window-all-closed', () => {
