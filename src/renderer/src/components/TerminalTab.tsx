@@ -521,7 +521,8 @@ function TerminalTab({
         void attachmentInputRef.current.paste()
         return false
       }
-      if (event.ctrlKey && event.shiftKey && key === 'c') {
+      if (((event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) ||
+        (event.ctrlKey && event.shiftKey)) && key === 'c') {
         if (term.hasSelection()) {
           event.preventDefault()
           void writeClipboard(term.getSelection())
