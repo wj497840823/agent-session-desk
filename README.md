@@ -24,7 +24,7 @@ Windows / macOS 上的 Claude Code / Hermes 会话工作台。[GitHub 仓库](ht
 
 ## 直接使用
 
-当前版本为 **3.0.2**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/agent-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
+当前版本为 **3.0.3**。Windows 发布从 [Releases 页面](https://github.com/wj497840823/agent-session-desk/releases) 下载 EXE；macOS 在本地构建，输出为：
 
 ```
 便携版：dist/AgentSessionDesk-<version>-portable.exe
@@ -36,6 +36,16 @@ macOS：dist/AgentSessionDesk-<version>-mac-x64.dmg
 安装包按当前用户安装，可选择安装目录，并创建开始菜单和桌面快捷方式。便携版双击即可运行，无需安装。首次运行 Windows 可能提示 SmartScreen（未签名应用），选择「更多信息 → 仍要运行」即可。
 
 macOS 安装包未签名、未公证，首次打开会被 Gatekeeper 拦截：在 Finder 中右键应用选择「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/Agent Session Desk.app"` 后重新启动。从 Dock/Finder 启动不会读取 `~/.zshrc` 的 PATH，找不到 Claude CLI 时建议设置 `CLAUDE_CLI_PATH` 环境变量。
+
+## 3.0.3：终端复制、后台会话与长时间运行稳定性
+
+- 修复 Claude Code 2.1 终端复制：支持 OSC 52 剪贴板写入，禁用全屏渲染器与 Agent View 附着视图，选区交回 xterm，修复框选空白、提示复制成功但剪贴板为空、选区复制竞态；macOS 支持 `Cmd+C` 直接复制选区。
+- 剪贴板粘贴支持文件夹（插入带引号的完整路径），文件仍作为附件；清理内嵌终端继承的 `TMUX`/`STY`/SSH 标记，补齐 macOS 标准 `PATH`。
+- 修复 macOS `Cmd+Q` 无法完全退出、`Cmd+W` 无效、全屏快捷键与双屏最大化错屏；增加主进程与渲染层快捷键兜底。
+- 启动扫描跳过 macOS 受保护目录的存在性检查，减少权限弹窗；审批通知与终端内处理权限后立即清理挂起请求。
+- 支持 Claude Code 后台接续（`continued-in`）与后台会话恢复：隐藏被接续旧会话与空壳会话，恢复前先停止仍在运行的后台会话（Windows 兼容 npm 的 `claude.cmd`）；保留空壳/被接续会话缓存，避免重复解析与重写缓存。
+- 仅激活标签使用 WebGL 渲染并在隐藏时释放上下文，修复长时间多标签使用后终端空白。
+- 文件链接支持任意扩展名（如 `.der`、`.ofd`）、目录路径、`~/` 路径与带空格的引号路径；包名统一为 `agent-session-desk`。
 
 ## 3.0.2：修复空状态居中与文件链接
 
