@@ -153,6 +153,10 @@ function TerminalTab({
   const stopRef = useRef<() => void>(() => undefined)
   const restartRef = useRef<() => void>(() => undefined)
   const resizeRef = useRef<() => void>(() => undefined)
+  const webglControlRef = useRef<{ attach: () => void; detach: () => void }>({
+    attach: () => undefined,
+    detach: () => undefined
+  })
   const activeRef = useRef(active)
   const attachmentInputRef = useRef<{
     paste: (stage?: boolean) => Promise<void>; pick: () => Promise<void>; drop: (files: unknown[]) => Promise<void>
@@ -273,25 +277,43 @@ function TerminalTab({
     term.loadAddon(fit)
     container.dataset.awaitingOutput = ''
     term.open(container)
-    // WebGL 渲染器显著改善滚动与大量输出的帧率；创建失败或上下文丢失时
-    // 自动退回 xterm 自带的 DOM 渲染器。可用 ?terminalRenderer=dom
-    // （或环境变量 CSM_TERMINAL_RENDERER=dom）强制使用 DOM 渲染器。
+    // WebGL 仅给当前激活的终端使用：多标签长期运行时，每个标签各持有一个
+    // WebGL 上下文会耗尽 Chromium/GPU 的上下文与纹理显存，导致上下文丢失后
+    // 终端透明成空白。隐藏标签退回 DOM 渲染器，激活时再挂载 WebGL；上下文丢失
+    // 后保持 DOM 渲染并主动刷新整屏。可用 ?terminalRenderer=dom
+    // （或环境变量 CSM_TERMINAL_RENDERER=dom）强制始终使用 DOM 渲染器。
     const forceDomRenderer =
       new URLSearchParams(window.location.search).get('terminalRenderer') === 'dom'
     let webglAddon: WebglAddon | null = null
-    if (!forceDomRenderer) {
+    let webglUnavailable = forceDomRenderer
+    const detachWebgl = (): void => {
+      if (!webglAddon) return
+      const addon = webglAddon
+      webglAddon = null
+      try { addon.dispose() } catch { /* terminal may already be disposing */ }
+    }
+    const attachWebgl = (): void => {
+      if (disposed || webglUnavailable || webglAddon || !activeRef.current) return
       try {
         const addon = new WebglAddon()
         addon.onContextLoss(() => {
-          addon.dispose()
-          if (webglAddon === addon) webglAddon = null
+          if (webglAddon === addon) {
+            webglAddon = null
+            webglUnavailable = true
+            try { addon.dispose() } catch { /* already disposed */ }
+          }
+          requestAnimationFrame(() => {
+            if (disposed) return
+            try { term.refresh(0, Math.max(0, term.rows - 1)) } catch { /* ignore */ }
+          })
         })
         term.loadAddon(addon)
         webglAddon = addon
       } catch {
-        webglAddon = null
+        webglUnavailable = true
       }
     }
+    webglControlRef.current = { attach: attachWebgl, detach: detachWebgl }
     const firstFrame = term.onRender(({ start, end }) => {
       const buffer = term.buffer.active
       for (let row = start; row <= end; row += 1) {
@@ -785,6 +807,7 @@ function TerminalTab({
       textarea?.removeEventListener('blur', onBlur, true)
       webglAddon?.dispose()
       webglAddon = null
+      webglControlRef.current = { attach: () => undefined, detach: () => undefined }
       term.dispose()
       termRef.current = null
       setFocused(false)
@@ -842,10 +865,17 @@ function TerminalTab({
     if (!active) {
       dragDepthRef.current = 0; setDragging(false)
       setMenuOpen(false); setClaudeMenuOpen(false); setFileMenu(null)
+      // 释放隐藏标签的 WebGL 上下文，避免长时间多标签运行时上下文丢失。
+      webglControlRef.current.detach()
       return
     }
     const timer = requestAnimationFrame(() => {
       resizeRef.current()
+      webglControlRef.current.attach()
+      const term = termRef.current
+      if (term) {
+        try { term.refresh(0, Math.max(0, term.rows - 1)) } catch { /* ignore */ }
+      }
       if (document.querySelector('[aria-modal="true"]') || document.activeElement?.matches('input, textarea, [contenteditable="true"]')) return
       if (draftRef.current.text || draftRef.current.files.length) draftInputRef.current?.focus({ preventScroll: true })
       else termRef.current?.focus()
