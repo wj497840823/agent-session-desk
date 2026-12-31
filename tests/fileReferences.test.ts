@@ -50,4 +50,28 @@ describe('file references', () => {
     for (const item of references) expect(text.slice(item.start, item.end)).toBe(item.reference)
     expect(findFileReferences('@src/main/ipc.ts').map((item) => item.reference)).toEqual(['src/main/ipc.ts'])
   })
+
+  it('links explicit paths with any extension, directories, tilde and quoted spaced paths', () => {
+    const output = [
+      String.raw`- E:\code\eseal\outputs\sm2-api-test\api_response_sm2.json（接口原始响应，含 seal_data、seal_sn）`,
+      String.raw`- E:\code\eseal\outputs\sm2-api-test\seal_data_api_sm2.der（解码后的印章 DER，16124 字节）`,
+      String.raw`- E:\code\eseal\outputs\sm2-api-test\signed_with_api_sm2_seal.ofd（用该印章签出的 OFD）`,
+      String.raw`- E:\code\eseal\outputs\sm2-selfsigned-request\（自签 SM2 证书、私钥、sign_data、请求体数据）`
+    ].join('\n')
+    const references = findFileReferences(output)
+    expect(references.map((item) => item.reference)).toEqual([
+      String.raw`E:\code\eseal\outputs\sm2-api-test\api_response_sm2.json`,
+      String.raw`E:\code\eseal\outputs\sm2-api-test\seal_data_api_sm2.der`,
+      String.raw`E:\code\eseal\outputs\sm2-api-test\signed_with_api_sm2_seal.ofd`,
+      'E:\\code\\eseal\\outputs\\sm2-selfsigned-request\\'
+    ])
+    for (const item of references) expect(output.slice(item.start, item.end)).toBe(item.reference)
+
+    expect(findFileReferences('`E:/My Dir/证书.der` 和 "E:/My Dir/sub dir/"').map((item) => item.reference))
+      .toEqual(['E:/My Dir/证书.der', 'E:/My Dir/sub dir/'])
+    expect(findFileReferences('查看 E:/My Dir/report.der（临时）和 ~/certs/root.der，其 in src/main 不变')
+      .map((item) => item.reference)).toEqual(['E:/My Dir/report.der', '~/certs/root.der', 'src/main'])
+    expect(findFileReferences("这是 it's in src/main here's 测试").map((item) => item.reference)).toEqual(['src/main'])
+    expect(findFileReferences('裸文件名 cert.der 与 package.ofd 保持普通文本')).toEqual([])
+  })
 })

@@ -1,5 +1,5 @@
 {
-  "name": "claude-session-desk",
+  "name": "agent-session-desk",
   "version": "3.0.3",
   "description": "Browse and resume local Claude Code sessions",
   "main": "./out/main/index.js",

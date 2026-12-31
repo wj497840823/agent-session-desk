@@ -51,9 +51,9 @@ if (problems.length) { console.error(JSON.stringify({ passed: false, findings: p
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version
 const directory = path.join(root, 'release-source')
 fs.mkdirSync(directory, { recursive: true })
-const archive = path.join(directory, `claude-session-desk-${version}-source.zip`)
+const archive = path.join(directory, `agent-session-desk-${version}-source.zip`)
 const tree = git(['write-tree']).toString().trim()
-git(['archive', '--format=zip', '--prefix=claude-session-desk/', '--output=' + archive, tree])
+git(['archive', '--format=zip', '--prefix=agent-session-desk/', '--output=' + archive, tree])
 const summary = { passed: true, version, files: manifest.length, tree, archive: path.basename(archive),
   bytes: fs.statSync(archive).size, sha256: createHash('sha256').update(fs.readFileSync(archive)).digest('hex'), manifest }
 fs.writeFileSync(path.join(directory, 'source-manifest.json'), JSON.stringify(summary, null, 2))
