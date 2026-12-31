@@ -297,7 +297,7 @@ export function registerIpc(
       const sessionId = value.sessionId
       if (
         typeof sessionId === 'string' &&
-        (value.engine === undefined || value.engine === 'claude') &&
+        (value.engine === undefined || value.engine === null || value.engine === 'claude') &&
         !value.forkFromSessionId
       ) {
         const background = await findBackgroundSession(sessionId)

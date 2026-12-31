@@ -636,7 +636,7 @@ function createWindow(): void {
   // consumes key events: Cmd+Q must always fully quit, Cmd+W must close/hide.
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if (process.platform !== 'darwin' || input.type !== 'keyDown' || input.isAutoRepeat) return
-    if (!input.meta || input.control || input.alt) return
+    if (!input.meta || input.alt) return
     const key = input.key.toLowerCase()
     if (input.control) {
       if (key === 'f' && !input.shift) {

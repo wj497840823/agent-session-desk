@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process'
 import { readdir, readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { resolveClaudeLauncher } from './claudeCli'
+import { buildClaudeLaunch, resolveClaudeLauncher, type ClaudeLauncher } from './claudeCli'
+import { terminalEnv } from './terminalEnv'
 
 /**
  * Claude Code 2.1 的后台会话（agent view / exit handoff）。
@@ -63,9 +64,14 @@ export async function findBackgroundSession(
     }
     if (record.kind !== 'bg') continue
     if (record.sessionId !== sessionId) continue
-    const jobId = typeof record.jobId === 'string' && record.jobId ? record.jobId : null
+    const jobId = typeof record.jobId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(record.jobId)
+      ? record.jobId
+      : null
     if (!jobId) continue
-    if (typeof record.pid === 'number' && !isAlive(record.pid)) continue
+    if (
+      typeof record.pid === 'number' &&
+      (!Number.isInteger(record.pid) || record.pid <= 0 || !isAlive(record.pid))
+    ) continue
     let state: string | null = null
     try {
       const raw = JSON.parse(
@@ -80,14 +86,23 @@ export async function findBackgroundSession(
   return null
 }
 
+/** npm 安装的 Claude Code 在 Windows 上是 .cmd 垫片，必须经 cmd.exe 启动。 */
+export function backgroundStopLaunch(
+  jobId: string,
+  launcher: ClaudeLauncher = resolveClaudeLauncher()
+): { file: string; args: string[] } {
+  return buildClaudeLaunch(launcher.command, ['stop', jobId])
+}
+
 /** 停掉一个后台会话（对话保留，之后可以正常 --resume）。 */
 export function stopBackgroundSession(jobId: string): Promise<boolean> {
-  const launcher = resolveClaudeLauncher()
+  const { file, args } = backgroundStopLaunch(jobId)
   return new Promise((done) => {
     try {
-      const child = spawn(launcher.command, ['stop', jobId], {
+      const child = spawn(file, args, {
         stdio: 'ignore',
-        windowsHide: true
+        windowsHide: true,
+        env: terminalEnv()
       })
       const timer = setTimeout(() => {
         try { child.kill() } catch { /* 已退出 */ }

@@ -58,6 +58,7 @@ export class Scanner {
     const projects: ProjectSummary[] = []
     const sessions: SessionSummary[] = []
     const sessionFiles: Record<string, string> = {}
+    const existingFiles = new Set<string>()
     const projectPaths: Record<string, string> = {}
     const historyRecords: Record<string, HistoryPrompt[]> = {}
     const projectByPath = new Map<string, ProjectSummary>()
@@ -135,6 +136,9 @@ export class Scanner {
                 cacheChanged = true
               }
 
+              // 解析成功的文件都保留缓存（包括空壳与被接续的旧会话），
+              // 避免每次扫描重复解析并重写 cache.json。
+              existingFiles.add(filePath)
               const cwd = meta.cwd ?? ''
               const key = `${projectKey}/${meta.sessionId}`
               // Claude Code 的后台会话（exit handoff / /background / /resume 空壳）会在
@@ -227,7 +231,7 @@ export class Scanner {
       project.sessionCount = project.transcriptCount + project.historyCount
     }
 
-    const seenFiles = new Set(Object.values(sessionFiles))
+    const seenFiles = existingFiles
     for (const cachedPath of Object.keys(cache.sessions)) {
       if (!seenFiles.has(cachedPath)) {
         delete cache.sessions[cachedPath]

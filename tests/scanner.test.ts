@@ -259,4 +259,56 @@ describe('Scanner', () => {
     expect(result.snapshot.sessions.map((session) => session.id)).toEqual([SID2])
   })
 
+  it('keeps cache stable across rescans when stub and superseded sessions are skipped', async () => {
+    const root = await tempDir()
+    const configDir = await tempDir()
+    const realProject = await tempDir()
+    dirs.push(root, configDir, realProject)
+    const projectDir = join(root, 'E--demo')
+    await mkdir(projectDir, { recursive: true })
+    await writeJsonl(join(projectDir, `${SID1}.jsonl`), [
+      {
+        type: 'user',
+        uuid: 'u1',
+        timestamp: '2026-11-13T10:00:00.000Z',
+        cwd: realProject,
+        sessionId: SID1,
+        origin: { kind: 'human' },
+        message: { role: 'user', content: '被接续的旧会话' }
+      },
+      {
+        type: 'continued-in',
+        timestamp: '2026-11-13T11:00:00.000Z',
+        sessionId: SID1,
+        continuedInSessionId: SID2
+      }
+    ])
+    await writeJsonl(join(projectDir, `${SID2}.jsonl`), [
+      {
+        type: 'user',
+        uuid: 'u2',
+        timestamp: '2026-11-13T11:00:00.000Z',
+        cwd: realProject,
+        sessionId: SID2,
+        origin: { kind: 'human' },
+        message: { role: 'user', content: '接续后的会话' }
+      }
+    ])
+    await writeJsonl(join(projectDir, `${H1}.jsonl`), [
+      { type: 'ai-title', aiTitle: '空壳会话', sessionId: H1 }
+    ])
+    const config = new ConfigStore(configDir)
+    const historyFile = join(configDir, 'history.jsonl')
+    const first = await new Scanner(root, config, historyFile).scan()
+    expect(first.snapshot.sessions.map((session) => session.id)).toEqual([SID2])
+    const cache = JSON.parse(await readFile(join(configDir, 'cache.json'), 'utf8'))
+    expect(Object.keys(cache.sessions)).toHaveLength(3)
+
+    const writeCache = vi.spyOn(config, 'writeCache')
+    const second = await new Scanner(root, config, historyFile).scan()
+    expect(second.snapshot.sessions.map((session) => session.id)).toEqual([SID2])
+    expect(writeCache).not.toHaveBeenCalled()
+    writeCache.mockRestore()
+  })
+
 })

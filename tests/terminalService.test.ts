@@ -179,6 +179,40 @@ it('treats Esc as an answer to an approval prompt', async () => {
   service.dispose()
 })
 
+it('cancels a pending hook approval when the user presses Ctrl+C', async () => {
+  const cwd = await tempDir()
+  dirs.push(cwd)
+  mocks.spawn.mockImplementation(() => ({
+    pid: process.pid, onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn()
+  }))
+  const events: string[] = []
+  const handlers = new Map<string, (event: unknown) => void>()
+  const cancelForPty = vi.fn()
+  const service = new TerminalService(() => null, (event) => events.push(event.activity))
+  service.setHookRelay({
+    urlFor: (ptyId) => `http://127.0.0.1:1/token/${ptyId}`,
+    register: (ptyId, handler) => handlers.set(ptyId, handler),
+    unregister: (ptyId) => handlers.delete(ptyId)
+  })
+  service.setApprovalBroker({
+    request: () => new Promise(() => undefined),
+    cancelForPty
+  } as unknown as ApprovalBroker)
+  const result = service.start({
+    cwd,
+    sessionId: '99999999-9999-4999-8999-999999999999',
+    cols: 80,
+    rows: 24,
+    mode: 'follow'
+  })
+  const ptyId = result.ptyId!
+  handlers.get(ptyId)!({ hook_event_name: 'PermissionRequest' })
+  service.write(ptyId, '\x03')
+  expect(cancelForPty).toHaveBeenCalledWith(ptyId)
+  expect(events).toEqual(['approval', 'idle'])
+  service.dispose()
+})
+
 it('refuses to resume a session that a scheduled task is using', async () => {
   const cwd = await tempDir()
   dirs.push(cwd)
